@@ -8,7 +8,7 @@
     <relativePath />
   </parent>
   <artifactId>integration-env-air-station-manager</artifactId>
-  <version>4.0.0</version>
+  <version>4.0.1</version>
   <name>integration-env-air-station-manager</name>
   <dependencies>
     <dependency>
