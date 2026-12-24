@@ -1,8 +1,8 @@
 <template>
   <!--
-    聚合单位配置（路由 name=config）：el-tabs 两签（统计物化运维 / 单位偏好）。
-    统计物化 tab：config_stat（GET/PUT /asm-monitor/config-stat）逐行编辑 enabled/粒度掩码/物化范围；
-      写语义=「配置不回溯历史」——下个物化 tick 按新配置走，不触发重算（保存响应 msg 注明）。
+    聚合单位配置（路由 name=config）：el-tabs 两签（统计汇总（运维） / 单位偏好）。
+    统计汇总 tab：config_stat（GET/PUT /asm-monitor/config-stat）逐行编辑 enabled/统计粒度/统计口径；
+      写语义=「配置不回溯历史」——下一次统计汇总按新配置走，不触发重算（保存响应 msg 注明）。
       设备/参数列消费后端契约字段 device_label/attr_label（后端并行追加），缺失回退 uniqueId/attrId 原样显示。
     单位偏好 tab：config_unit 的 MONITOR/HISTORY 行编辑，与监控页「⚙ 单位设置」抽屉同后端同数据
       同保存端点（snapshot 供参数中文名/单位候选/当前生效单位与精度，config-unit 供已存偏好回显）
@@ -14,14 +14,13 @@
     </div>
 
     <el-tabs v-model="activeTab">
-      <el-tab-pane label="统计物化（运维）" name="stat">
-        <el-alert
-          type="warning"
-          :closable="false"
-          show-icon
-          title="保存后下个物化周期生效，不回溯历史"
-          style="margin-bottom: 10px"
-        />
+      <el-tab-pane name="stat">
+        <template #label>
+          <span class="asm-tab-hint">
+            统计汇总（运维）
+            <AsmHintIcon :text="STAT_HINT" label="统计汇总说明" />
+          </span>
+        </template>
 
         <div class="asm-filter-bar">
           <el-select v-model="statFilterUid" filterable clearable placeholder="全部设备" size="small" style="width: 220px">
@@ -37,22 +36,22 @@
           <el-table-column label="参数" min-width="130" show-overflow-tooltip>
             <template #default="{ row }">{{ row.attr_label || row.attrId }}</template>
           </el-table-column>
-          <el-table-column label="物化开关" width="100">
+          <el-table-column label="启用统计" width="90">
             <template #default="{ row }">
               <el-switch v-model="row.enabled" :disabled="row._saving" @change="markDirty(row)" />
             </template>
           </el-table-column>
-          <el-table-column label="粒度掩码（分|5分|时）" width="200">
+          <el-table-column label="统计粒度" width="200">
             <template #default="{ row }">
               <el-select v-model="row.granularityMask" :disabled="row._saving" size="small" @change="markDirty(row)">
                 <el-option v-for="m in MASKS" :key="m.value" :label="m.label" :value="m.value" />
               </el-select>
             </template>
           </el-table-column>
-          <el-table-column label="物化范围" width="130">
+          <el-table-column label="统计口径" width="180">
             <template #default="{ row }">
               <el-select v-model="row.materializationMode" :disabled="row._saving" size="small" @change="markDirty(row)">
-                <el-option v-for="m in MODES" :key="m" :label="m" :value="m" />
+                <el-option v-for="m in MODES" :key="m.value" :label="m.label" :value="m.value" />
               </el-select>
             </template>
           </el-table-column>
@@ -117,8 +116,8 @@
             </el-button>
           </div>
           <div class="asm-hint">
-            单位候选与监控页「⚙ 单位设置」同源（同类全部单位 + 气态跨类；跨类不可换算目标选中后按现有语义显原生）。
-            小数位留空 = 不修改当前配置，仅监控页生效（历史页出口不修约）。
+            单位候选与监控页「⚙ 单位设置」一致（同类全部单位 + 气态跨类；跨类不可换算目标选中后显原生）。
+            小数位留空 = 不修改当前配置；小数位仅在监控页生效，历史查询不修约。
           </div>
         </div>
       </el-tab-pane>
@@ -130,18 +129,30 @@
 // keep-alive 契约：Options API 组件 name 必须等于路由 name（config），宿主 keep-alive 按组件名匹配缓存。
 
 import { getConfigStat, getConfigUnit, getSnapshot, putConfigStat, putConfigUnit } from '@/api/asm'
+import AsmHintIcon from '../components/AsmHintIcon.vue'
 
-// 与后端 AsmGranularityMask 同定义（bit0=分 / bit1=5分 / bit2=时）
+/** 页签「?」说明：保存语义 + 三列含义（原顶部警告条内容） */
+const STAT_HINT =
+  '保存后，将在下一次统计汇总时按新配置生效，不会回溯重算历史数据。' +
+  '启用统计：是否生成该参数的历史统计数据；统计粒度：按分钟 / 5分钟 / 小时中的哪些粒度汇总；' +
+  '统计口径：前标按区间开始时刻归属，后标按区间结束时刻归属，只选一种时另一种查询口径将查不到该参数数据。'
+
+// 与后端 AsmGranularityMask 同定义（bit0=分 / bit1=5分 / bit2=时）；界面只展示中文组合，不露位掩码数字
 const MASKS = [
-  { value: 1, label: '1（分）' },
-  { value: 2, label: '2（5分）' },
-  { value: 3, label: '3（分+5分）' },
-  { value: 4, label: '4（时）' },
-  { value: 5, label: '5（分+时）' },
-  { value: 6, label: '6（5分+时）' },
-  { value: 7, label: '7（全开）' },
+  { value: 1, label: '分钟' },
+  { value: 2, label: '5分钟' },
+  { value: 3, label: '分钟 + 5分钟' },
+  { value: 4, label: '小时' },
+  { value: 5, label: '分钟 + 小时' },
+  { value: 6, label: '5分钟 + 小时' },
+  { value: 7, label: '分钟 + 5分钟 + 小时' },
 ]
-const MODES = ['FRONT', 'BACK', 'BOTH']
+// 与后端 AsmMaterializationMode 同定义：FRONT=前标 / BACK=后标（历史查询默认）/ BOTH=两者都算
+const MODES = [
+  { value: 'FRONT', label: '前标（按开始时刻）' },
+  { value: 'BACK', label: '后标（按结束时刻）' },
+  { value: 'BOTH', label: '前标 + 后标' },
+]
 
 // 中文拼音比较（与监控页 AsmMonitorHome 同口径；Chromium Intl 支持 zh-Hans-CN 拼音 collation）
 function pinyinCompare(a, b) {
@@ -150,11 +161,12 @@ function pinyinCompare(a, b) {
 
 export default {
   name: 'config',
+  components: { AsmHintIcon },
   data() {
     return {
-      MASKS, MODES,
+      MASKS, MODES, STAT_HINT,
       activeTab: 'stat',
-      // 统计物化 tab：config_stat 行 + 顶部过滤（设备 uniqueId / 参数关键字命中 attr_label 或 attrId，空=不过滤）
+      // 统计汇总 tab：config_stat 行 + 顶部过滤（设备 uniqueId / 参数关键字命中 attr_label 或 attrId，空=不过滤）
       statRows: [],
       statFilterUid: '',
       statFilterKeyword: '',
@@ -242,7 +254,7 @@ export default {
           materializationMode: row.materializationMode,
         })
         row._dirty = false
-        this.$message && this.$message.success((res && res.msg) || '配置已保存（不回溯历史）')
+        this.$message && this.$message.success((res && res.msg) || '配置已保存（不回溯历史数据）')
       } finally {
         row._saving = false
       }
@@ -298,7 +310,7 @@ export default {
             unit: r.historyUnit || null,
           })
         }
-        this.$message && this.$message.success('单位偏好已保存（监控/历史读出口即时生效）')
+        this.$message && this.$message.success('单位设置已保存（监控与历史查询立即生效）')
         const unitRes = await getConfigUnit()
         this.unitPrefs = (unitRes && unitRes.data) || []
         this.syncUnitRows()
@@ -315,6 +327,8 @@ export default {
 .asm-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .asm-title { font-size: 16px; font-weight: 600; }
 .asm-filter-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+/* 页签标题 + 行内「?」提示图标（AsmHintIcon 自带点击/悬停气泡） */
+.asm-tab-hint { display: inline-flex; align-items: center; gap: 4px; }
 .asm-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .asm-table th, .asm-table td { border-bottom: 1px solid #ebeef5; padding: 6px 8px; text-align: left; }
 .asm-table th { background: #fafafa; color: #606266; }

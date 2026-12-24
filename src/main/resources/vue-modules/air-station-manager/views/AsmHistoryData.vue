@@ -128,7 +128,7 @@
           <el-table-column v-for="s in series" :key="s.key" min-width="150">
             <template #header>
               <!-- 不可物化列（当前粒度被提交集剔除、数据恒空）悬浮说明；可物化列不加 tooltip -->
-              <el-tooltip :disabled="isSeriesMaterializable(s)" content="当前粒度不物化" placement="top">
+              <el-tooltip :disabled="isSeriesMaterializable(s)" content="当前粒度未开启统计（可在「聚合单位配置」中开启）" placement="top">
                 <div class="asm-col-head">
                   <div class="asm-col-name">{{ s.paramName }}</div>
                   <div class="asm-col-unit">{{ s.unit ? '(' + s.unit + ')' : '' }}</div>
@@ -235,7 +235,7 @@
                 v-for="a in d.attrs"
                 :key="a.attrId"
                 :disabled="isAttrApplicable(a)"
-                content="当前粒度不物化（勾选保留，查询时跳过）"
+                content="当前粒度未开启统计（勾选保留，查询时跳过）"
                 placement="top"
               >
                 <el-checkbox class="asm-param-cb" :value="d.uid + ':' + a.attrId" :disabled="!isAttrApplicable(a)">
@@ -256,7 +256,7 @@
 
     <!-- 历史查询单位偏好（HISTORY purpose）：与配置页>单位偏好同源同端点（PUT config-unit），
          一处保存两处生效；编辑口径复用配置页单位 tab 行形态（设备选择 + 参数行单位下拉）。 -->
-    <el-dialog v-model="unitDialogVisible" title="历史查询单位（HISTORY 偏好）" width="680px" append-to-body>
+    <el-dialog v-model="unitDialogVisible" title="历史查询单位" width="680px" append-to-body>
       <div v-loading="unitLoading">
         <el-alert v-if="unitError" type="error" :closable="false" :title="unitError" style="margin-bottom: 10px" />
         <el-select v-model="unitDeviceUid" filterable clearable placeholder="选择设备" size="small" style="width: 300px; margin-bottom: 10px">
@@ -283,7 +283,7 @@
         </table>
         <div v-else-if="!unitLoading" class="asm-empty-inline">{{ unitDeviceUid ? '该设备暂无可配单位的数值参数' : '选择设备后编辑其参数的历史查询单位' }}</div>
         <div class="asm-hint">
-          单位候选与「配置页 &gt; 单位偏好」同源（一处保存两处生效）。历史数据出口不修约——小数位仅监控页生效，此处只编辑单位。
+          单位候选与「配置页 &gt; 单位偏好」同源（一处保存两处生效）。历史查询不修约——小数位仅监控页生效，此处只编辑单位。
           保存后按上方「单位=自定义」口径生效，页面将自动切换并重查。
         </div>
       </div>
@@ -831,7 +831,7 @@ export default {
     async load() {
       const err = this.validate()
       if (err) { this.errorMsg = err; return }
-      if (!this.submittableKeys.length) { this.errorMsg = '请至少勾选一个当前粒度可物化的参数'; return }
+      if (!this.submittableKeys.length) { this.errorMsg = '请至少勾选一个当前粒度已开启统计的参数'; return }
       const win = this.gridWindow
       if (!win) { this.errorMsg = '时间窗内无对齐时刻（窗口不足一个粒度步长）'; return }
       // 窗口收窄/页大小变更后的陈旧页码先归位（pager 与请求共用同一页区间，避免两处各钳一次）
@@ -1122,7 +1122,7 @@ export default {
     async exportCsv() {
       const err = this.validate()
       if (err) { this.errorMsg = err; return }
-      if (!this.submittableKeys.length) { this.errorMsg = '请至少勾选一个当前粒度可物化的参数'; return }
+      if (!this.submittableKeys.length) { this.errorMsg = '请至少勾选一个当前粒度已开启统计的参数'; return }
       // 导出窗口按导出档位（EXPORT_PAGE_TICKS/段）自建：切页档位必须与窗口绑定（buildGridWindow
       // 单一真相），不得复用浏览档窗口再按导出档切段——两套档位混用会切出越界段（start>end 请求）
       const stepMs = GRANULARITY_STEP_MS[this.filter.granularity] || 0

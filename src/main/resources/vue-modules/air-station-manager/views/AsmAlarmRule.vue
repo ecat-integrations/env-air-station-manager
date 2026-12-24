@@ -12,19 +12,7 @@
     </div>
 
     <el-table :data="rules" v-loading="loading" size="small" border>
-      <!-- alarmType 是系统稳定标识（英文/数字、全局唯一、供其他集成查询）：列名用「报警标识」+ 头部悬浮说明，
-           mono 展示与业务文本区分（运维拷贝/比对场景）。系统预置标识不可修改（后端 400 拒绝）。 -->
-      <el-table-column min-width="170">
-        <template #header>
-          报警标识
-          <el-tooltip content="系统稳定标识（英文/数字、全局唯一、供其他集成查询）；系统预置标识不可修改" placement="top">
-            <span class="asm-help">?</span>
-          </el-tooltip>
-        </template>
-        <template #default="{ row }">
-          <span class="asm-mono">{{ row.alarmType }}</span>
-        </template>
-      </el-table-column>
+      <!-- alarmType 是系统内部标识（英文原文，供其他集成按标识查询），列表不展示；仅在编辑弹窗「规则标识」中维护。 -->
       <el-table-column label="规则名" min-width="140">
         <template #default="{ row }">{{ parsed(row).name }}</template>
       </el-table-column>
@@ -59,8 +47,8 @@
       <div class="asm-dialog-scroll">
       <el-form label-width="110px" size="small">
         <!-- 标识可编辑（含编辑态）：预置改标识/重复标识由后端 400 拒绝，前端只透出错误文案（ElMessage） -->
-        <el-form-item label="标识" required>
-          <el-input v-model="form.alarmType" placeholder="英文/数字，全局唯一；系统预置不可修改" />
+        <el-form-item label="规则标识" required>
+          <el-input v-model="form.alarmType" placeholder="英文/数字，全局唯一，供其他集成查询；系统预置规则不可修改" />
         </el-form-item>
         <el-form-item label="规则名" required>
           <el-input v-model="form.name" />
@@ -76,8 +64,8 @@
         <el-form-item label="设备/参数" required>
           <div class="asm-devinfo">
             <div v-for="(d, i) in form.devices" :key="i" class="asm-devinfo-row">
-              <el-input v-model="d.uid" placeholder="设备 uniqueId" style="width: 240px" />
-              <el-input v-model="d.attrs" placeholder="attrId,逗号分隔" style="width: 240px" />
+              <el-input v-model="d.uid" placeholder="设备标识（uniqueId）" style="width: 240px" />
+              <el-input v-model="d.attrs" placeholder="参数标识（多个用逗号分隔）" style="width: 240px" />
               <el-button link type="danger" @click="form.devices.splice(i, 1)">删除</el-button>
             </div>
             <el-button link type="primary" @click="form.devices.push({ uid: '', attrs: '' })">+ 添加设备</el-button>
@@ -106,7 +94,7 @@
         <el-form-item label="阈值">
           <el-checkbox v-model="cfg.number.on" />
           <template v-if="cfg.number.on">
-            <el-input v-model="cfg.number.cls" placeholder="class（attrId，如 power）" style="width: 180px" />
+            <el-input v-model="cfg.number.cls" placeholder="参数标识（如 power）" style="width: 180px" />
             <el-input-number v-model="cfg.number.value" :controls="false" style="width: 120px" />
             <el-select v-model="cfg.number.compare" style="width: 100px">
               <el-option label="超过" value="gt" /><el-option label="低于" value="lt" />
@@ -117,17 +105,17 @@
         <el-form-item label="联动设置">
           <el-checkbox v-model="cfg.setting.on" />
           <template v-if="cfg.setting.on">
-            <el-input v-model="cfg.setting.deviceId" placeholder="联动 device_id" style="width: 180px" />
-            <el-input v-model="cfg.setting.paramId" placeholder="联动 param_id" style="width: 140px" />
-            <el-input v-model="cfg.setting.value" placeholder="写值 value" style="width: 120px" />
+            <el-input v-model="cfg.setting.deviceId" placeholder="联动设备标识" style="width: 180px" />
+            <el-input v-model="cfg.setting.paramId" placeholder="联动参数标识" style="width: 140px" />
+            <el-input v-model="cfg.setting.value" placeholder="写入值" style="width: 120px" />
           </template>
           <div class="asm-cfg-hint">报警触发时向联动设备的指定参数写入设定值</div>
         </el-form-item>
         <el-form-item label="巡检判定">
           <el-select v-model="form.check" clearable placeholder="缺省按已勾选条件自动推断" style="width: 220px">
-            <el-option v-for="c in CHECKS" :key="c" :label="c" :value="c" />
+            <el-option v-for="c in CHECKS" :key="c.value" :label="c.label" :value="c.value" />
           </el-select>
-          <div class="asm-cfg-hint">显式指定判定方式；缺省按已勾选条件自动推断（量程→RANGE_DURATION、阈值→INSTANT_THRESHOLD/POWER）</div>
+          <div class="asm-cfg-hint">显式指定判定方式；留空时按已勾选条件自动推断（量程 → 量程 + 持续时长，阈值 → 瞬时阈值 / 断电判定）</div>
         </el-form-item>
       </el-form>
       </div>
@@ -145,7 +133,12 @@
 import { ElMessage } from 'element-plus'
 import { listAlarmRules, addAlarmRule, editAlarmRule, removeAlarmRule } from '@/api/asm'
 
-const CHECKS = ['RANGE_DURATION', 'INSTANT_THRESHOLD', 'POWER', 'STATUS_MATCH']
+const CHECKS = [
+  { value: 'RANGE_DURATION', label: '量程 + 持续时长' },
+  { value: 'INSTANT_THRESHOLD', label: '瞬时阈值' },
+  { value: 'STATUS_MATCH', label: '状态匹配' },
+  { value: 'POWER', label: '断电判定' },
+]
 
 function emptyForm() {
   return {
@@ -293,12 +286,6 @@ export default {
 .asm-btn { padding: 4px 14px; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; cursor: pointer; }
 .asm-btn.primary { background: #409eff; color: #fff; }
 .asm-devinfo-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-/* 表头「?」悬浮说明圆钮（el-tooltip 触发器） */
-.asm-help { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px;
-  margin-left: 4px; border: 1px solid #c0c4cc; border-radius: 50%; color: #909399; font-size: 11px;
-  line-height: 1; cursor: help; vertical-align: middle; }
-/* 系统标识 mono 展示（与 StationDeviceDetail .sys-val 同一字栈） */
-.asm-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 /* 判定条件每项灰字说明：占满整行换行到控件下方（el-form-item__content 是 flex wrap 容器） */
 .asm-cfg-hint { width: 100%; color: #909399; font-size: 12px; line-height: 1.5; }
 /* 弹窗 body 限高滚动，弹窗本体不随判定条件区无限拉伸 */

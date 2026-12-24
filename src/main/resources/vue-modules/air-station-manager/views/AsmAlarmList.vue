@@ -50,7 +50,7 @@
     </el-form>
 
     <!-- 列序（全中文）：状态 | 规则名 | 设备 | 参数 | 级别 | 触发时刻 | 恢复时刻 | 持续时长 | 报警详情。
-         报警类型（alarmType 标识）列 UI 层删除——运维语义收敛到规则页「报警标识」。 -->
+         报警类型（alarmType 系统标识）不面向用户展示——规则页列表同样不展示，仅在规则编辑弹窗中维护。 -->
     <el-table :data="rows" v-loading="loading" size="small" border>
       <el-table-column label="状态" width="80">
         <template #default="{ row }">

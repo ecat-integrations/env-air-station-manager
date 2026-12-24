@@ -23,7 +23,7 @@ import java.util.List;
  * ASM 配置读写端点（config_stat 聚合配置 + config_unit 单位偏好），校验/缓存失效收口在
  * {@link AsmConfigService}。
  *
- * <p><b>语义</b>：写 config_stat 不回溯历史（下个物化 tick 按新配置走，不触发重算）——PUT 响应
+ * <p><b>语义</b>：写 config_stat 不回溯历史（下一次统计汇总按新配置走，不触发重算）——PUT 响应
  * msg 注明；写 config_unit 即时生效（service 已失效单位缓存）。</p>
  *
  * <p><b>config-stat 行追加契约字段</b>（前端 ruoyi 化，字段名固定）：{@code device_label}（槽中文）/
@@ -68,7 +68,7 @@ public class AsmConfigController extends BaseController {
         AsmConfigStat saved = configService.updateStatConfig(request.getLogicDeviceUniqueId(),
                 request.getAttrId(), request.getEnabled(), request.getGranularityMask(),
                 request.getMaterializationMode(), caller);
-        return AjaxResult.success("配置已保存：下个物化 tick 按新配置生效（配置不回溯历史，不触发重算）", saved);
+        return AjaxResult.success("配置已保存：将在下一次统计汇总时按新配置生效（不回溯历史数据，不触发重算）", saved);
     }
 
     /** 单位偏好行 MONITOR/HISTORY（GET /asm-monitor/config-unit）。 */

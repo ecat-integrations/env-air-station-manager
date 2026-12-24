@@ -79,6 +79,26 @@
           </button>
         </div>
 
+        <!-- 选中且未配置：在分组卡右沿外侧、与选中行同高给一个「+」，
+             与右侧详情面板「配置设备」同一动作（弹复用窗，内含 + 新建），
+             省去“选中 → 视线移到右卡 → 点按钮”的一段回跳。
+             钉在卡外是为了不被分组卡的 overflow 裁切，也不压住行内 ✓ / 圆点。 -->
+        <button
+          v-if="addTarget"
+          type="button"
+          class="prow-add"
+          :style="{ left: (L.padX + cols.pcolW) + 'px', top: (addTarget.y - ADD_BTN / 2) + 'px' }"
+          :title="'为 ' + addTarget.label + ' 配置设备'"
+          :aria-label="'为 ' + addTarget.label + ' 配置设备'"
+          @click.stop="$emit('add-device', addTarget.paramKey)"
+        >
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
+               stroke-width="3" stroke-linecap="round" aria-hidden="true">
+            <path d="M12 5v14" />
+            <path d="M5 12h14" />
+          </svg>
+        </button>
+
         <!-- ② 链路节点（端口 / IP + 帧格式） -->
         <div
           v-for="n in layout.nodes"
@@ -158,7 +178,10 @@ const props = defineProps({
   /** 全屏画布模式（父级隐藏详情面板） */
   focus: { type: Boolean, default: false },
 })
-const emit = defineEmits(['select', 'toggle-focus'])
+const emit = defineEmits(['select', 'toggle-focus', 'add-device'])
+
+/** 连接点「+」按钮边长：与 .prow-add 的 width/height 保持一致（top 由行中心反推）。 */
+const ADD_BTN = 18
 
 const scrollEl = ref(null)
 const width = ref(0)
@@ -171,6 +194,11 @@ const layout = computed(() => buildTopology({
 }))
 const stats = computed(() => layout.value.stats)
 const cols = computed(() => columnGeometry(width.value || 640))
+
+/** 选中且未配置的槽行（同时只有一行）：连接点外侧展示「+」快捷入口 */
+const addTarget = computed(() =>
+  layout.value.params.find(p => p.active && !p.configured) || null
+)
 
 /** 选中槽所属的设备 id（用设备 id 判定高亮，避免「同设备不同槽」误判） */
 const selectedDeviceId = computed(() => {
@@ -529,6 +557,30 @@ watch(() => layout.value.params.length, n => { if (n) nextTick(scrollSelectedInt
   background: #2563eb;
   box-shadow: 0 0 0 2px #fff, 0 0 0 4.5px #dbeafe;
 }
+
+/* 选中未配置行的「+」：贴在分组卡右沿外侧、与选中行同高，是「配置设备」的快捷入口。
+   实色蓝底 + 镂空（白）+：比描边小钮更醒目；钉在卡外，不被 overflow 裁切。 */
+.prow-add {
+  position: absolute;
+  z-index: 3;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 4px;
+  background: #2563eb;
+  color: #fff;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(37, 99, 235, .35);
+  transition: background .12s, box-shadow .12s;
+}
+.prow-add:hover { background: #1d4ed8; box-shadow: 0 2px 5px rgba(37, 99, 235, .45); }
+.prow-add:active { background: #1e40af; }
+.prow-add:focus-visible { outline: none; box-shadow: 0 0 0 3px #bfdbfe; }
 
 /* ---------- 链路节点（线的两端各收口在它左右沿，摘要永不被线压住） ---------- */
 .lnode {

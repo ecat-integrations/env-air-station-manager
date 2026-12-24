@@ -199,7 +199,7 @@ async function startReconnect() {
     }
   } catch (e) {
     busy.value = false
-    error.value = '启动修改配置失败:' + String(e.message || e)
+    error.value = '启动修改配置失败: ' + String(e.message || e)
   }
 }
 

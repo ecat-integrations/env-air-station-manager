@@ -8,7 +8,7 @@
   <div class="asm-page">
     <div class="asm-toolbar">
       <span class="asm-title">站房设备总览</span>
-      <span class="asm-hint">{{ sseConnected ? 'SSE 实时推送中' : '等待实时连接…' }}</span>
+      <span class="asm-hint">{{ sseConnected ? '实时数据更新中' : '实时连接中…' }}</span>
       <el-button size="small" :disabled="loading" @click="load">手动刷新</el-button>
       <!-- 单位双模式切换（镜像 ADM AdmUnitSwitcher）：standard=STANDARD 行标准口径 / custom=MONITOR 偏好；
            切换即重拉 snapshot（后端按 unit 换算，前端零换算），选择存 localStorage 刷新恢复 -->
@@ -41,6 +41,7 @@
 
       <div v-for="g in groups" :key="g.key" class="asm-group">
         <div class="asm-group-head">
+          <span class="asm-group-glyph"><StationGlyph :kind="g.glyph" /></span>
           <span class="asm-group-name">{{ g.name }}</span>
           <span class="asm-group-count">{{ g.devices.length }}</span>
         </div>
@@ -153,6 +154,7 @@
 import { getSnapshot, putConfigUnit } from '@/api/asm'
 import { isControllableUid } from '../control/constants'
 import { DEVICE_GROUPS, catalogOf } from '@/utils/deviceCatalog'
+import StationGlyph from '../components/connection-topology/glyphs/StationGlyph.vue'
 import { AsmMonitorSseClient } from '../sse/AsmMonitorSseClient'
 import { statusTier, statusColor } from '../utils/statusBadge'
 
@@ -173,6 +175,7 @@ function pinyinCompare(a, b) {
 
 export default {
   name: 'monitor',
+  components: { StationGlyph },
   data() {
     return {
       devices: [],
@@ -484,6 +487,9 @@ export default {
 .asm-groups { min-height: 120px; }
 .asm-group { margin-bottom: 14px; }
 .asm-group-head { display: flex; align-items: center; gap: 8px; padding: 4px 8px; background: #f5f7fa; border-radius: 4px; margin-bottom: 6px; }
+/* 分组图标：与测点设备配置页设备卡同款轮廓图形，按分组取代表性设备（见 deviceCatalog DEVICE_GROUPS.glyph） */
+.asm-group-glyph { flex: 0 0 18px; width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; color: #606266; }
+.asm-group-glyph :deep(.glyph) { width: 100%; height: 100%; }
 .asm-group-name { font-weight: 600; color: #303133; font-size: 13px; }
 .asm-group-count { font-size: 12px; color: #909399; }
 .asm-tiles { display: flex; flex-wrap: wrap; gap: 8px; }

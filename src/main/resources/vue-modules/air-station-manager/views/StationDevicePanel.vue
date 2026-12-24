@@ -27,6 +27,7 @@
         :selectedParam="selected && selected.param"
         :focus="topoFocus"
         @select="onSelectParam"
+        @add-device="onAddDevice"
         @toggle-focus="topoFocus = !topoFocus"
       />
 
@@ -192,8 +193,12 @@ async function openReuse(mode) {
   reuseDlg.loading = false
 }
 
-// 未配置主入口（Detail @add-device）→ 复用弹窗 mode=add
-function onAddDevice() { openReuse('add') }
+// 未配置主入口（Detail @add-device / 拓扑槽行右沿「+」）→ 复用弹窗 mode=add
+// 「+」带槽键：先保证 selected 一致，再走与「配置设备」完全相同的后续流程
+function onAddDevice(param) {
+  if (param) onSelectParam(param)
+  openReuse('add')
+}
 // 已配置"更换设备"（Detail @replace）→ 复用弹窗 mode=replace
 function onReplace() { openReuse('replace') }
 
@@ -280,13 +285,14 @@ waitAsmReady().then(() => { booting.value = false; refresh() })
 </script>
 
 <style scoped>
-/* 高度吃满主区，左右两列齐高。min-width:0：窄窗时按钮区折行，不被右边框裁掉。 */
+/* 高度吃满主区（100vh - 顶栏高度）：--shell-h 由外壳实测，侧栏布局顶栏悬浮、值为 0；
+   原写死 140px 在侧栏布局下会在底部空出一条。左右两列齐高。min-width:0：窄窗时按钮区折行，不被右边框裁掉。 */
 .station-device-panel {
   padding: 16px;
   min-width: 0;
   width: 100%;
   max-width: 100%;
-  height: calc(100vh - 140px);
+  height: calc(100vh - var(--shell-h, 84px));
   box-sizing: border-box;
   display: flex;
   flex-direction: column;

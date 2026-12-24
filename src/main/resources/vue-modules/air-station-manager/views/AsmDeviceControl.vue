@@ -13,7 +13,7 @@
     <div class="asm-toolbar">
       <span class="asm-title">设备控制</span>
       <el-tag :type="sseConnected ? 'success' : 'info'" size="small" effect="light">
-        {{ sseConnected ? 'SSE 实时推送中' : '等待实时连接' }}
+        {{ sseConnected ? '实时数据更新中' : '实时连接中' }}
       </el-tag>
       <el-button size="small" :loading="loading" data-asm="ctl-refresh" @click="load">手动刷新</el-button>
     </div>

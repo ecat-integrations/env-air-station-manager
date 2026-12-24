@@ -8,15 +8,18 @@
 //
 // 设备中文名优先用后端 snapshot 的 device.displayName（entry name），本表 name 仅作后端缺席时的兜底。
 
-/** 分组定义（key 唯一；order 数组控制渲染顺序）。 */
+/**
+ * 分组定义（key 唯一；order 数组控制渲染顺序）。
+ * glyph = 分组标题图标（复用测点设备配置页 StationGlyph 设备轮廓，取该组代表性类型）。
+ */
 export const DEVICE_GROUPS = [
-  { key: 'env', name: '温湿度环境' },
-  { key: 'power', name: '供电' },
-  { key: 'climate', name: '环境调节' },
-  { key: 'security', name: '安防' },
-  { key: 'consumable', name: '采样耗材' },
-  { key: 'calibration', name: '标气校准' },
-  { key: 'other', name: '其他' },
+  { key: 'env', name: '温湿度环境', glyph: 'th' },
+  { key: 'power', name: '供电', glyph: 'power_meter' },
+  { key: 'climate', name: '环境调节', glyph: 'air_conditioner' },
+  { key: 'security', name: '安防', glyph: 'security_alarm' },
+  { key: 'consumable', name: '采样耗材', glyph: 'sampling_tube' },
+  { key: 'calibration', name: '标气校准', glyph: 'standard_gas' },
+  { key: 'other', name: '其他', glyph: 'generic' },
 ]
 
 /**

@@ -17,6 +17,7 @@
   <Teleport to="body">
     <span
       v-if="visible"
+      ref="popRef"
       class="asm-hint-pop"
       :class="{ 'is-leaving': leaving }"
       :style="popStyle"
@@ -26,7 +27,7 @@
 
 <script setup>
 defineOptions({ name: 'AsmHintIcon' })
-import { onBeforeUnmount, ref } from 'vue'
+import { nextTick, onBeforeUnmount, ref } from 'vue'
 
 const PEEK_HOLD_MS = 1500
 const PEEK_FADE_MS = 280
@@ -37,6 +38,7 @@ defineProps({
 })
 
 const btnRef = ref(null)
+const popRef = ref(null)
 const visible = ref(false)
 const leaving = ref(false)
 const popStyle = ref({})
@@ -56,7 +58,7 @@ function hideNow() {
   leaving.value = false
 }
 
-function showPop() {
+async function showPop() {
   const el = btnRef.value
   if (el) {
     const r = el.getBoundingClientRect()
@@ -72,6 +74,39 @@ function showPop() {
   clearTimers()
   leaving.value = false
   visible.value = true
+  // 气泡挂载后按实测宽高收进视口：图标贴近左/右沿或顶部时不被裁掉
+  await nextTick()
+  clampPop()
+}
+
+/** 视口边界收敛：水平居中后夹在 [8, vw-8] 内；上方放不下改翻到图标下方，仍放不下则贴底。 */
+function clampPop() {
+  if (!visible.value) return
+  const el = btnRef.value
+  const pop = popRef.value
+  if (!el || !pop) return
+  const r = el.getBoundingClientRect()
+  const pad = 8
+  const w = pop.offsetWidth
+  const h = pop.offsetHeight
+  const half = w / 2
+  const cx = Math.min(window.innerWidth - pad - half, Math.max(pad + half, r.left + r.width / 2))
+  let top = r.top - 6
+  let transform = 'translate(-50%, -100%)'
+  if (top - h < pad) {
+    top = r.bottom + 6
+    transform = 'translate(-50%, 0)'
+    if (top + h > window.innerHeight - pad) {
+      top = Math.max(pad, window.innerHeight - pad - h)
+    }
+  }
+  popStyle.value = {
+    position: 'fixed',
+    top: `${Math.round(top)}px`,
+    left: `${Math.round(cx)}px`,
+    transform,
+    zIndex: 4000,
+  }
 }
 
 function onPeek() {
@@ -117,6 +152,7 @@ onBeforeUnmount(hideNow)
 
 <style>
 .asm-hint-pop {
+  box-sizing: border-box;
   padding: 6px 10px;
   border-radius: 6px;
   background: #111827;
@@ -125,7 +161,7 @@ onBeforeUnmount(hideNow)
   font-weight: 500;
   line-height: 1.4;
   white-space: normal;
-  max-width: 360px;
+  max-width: min(360px, calc(100vw - 16px));
   box-shadow: 0 6px 16px rgba(15, 23, 42, 0.22);
   pointer-events: none;
   opacity: 1;
