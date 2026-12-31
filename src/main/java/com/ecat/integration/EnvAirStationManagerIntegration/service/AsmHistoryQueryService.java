@@ -180,7 +180,8 @@ public class AsmHistoryQueryService {
         throw new IllegalArgumentException("非法 order: " + order + "（合法: ASC/DESC）");
     }
 
-    private static void validateWindow(AsmStatGranularity granularity, Instant start, Instant end) {
+    /** 时间窗口校验：MINUTE/FIVE_MIN ≤31 天，HOUR ≤400 天（与 SDK 窗口上限同口径，超限抛错不静默截断）。 */
+    static void validateWindow(AsmStatGranularity granularity, Instant start, Instant end) {
         if (start == null || end == null) {
             throw new IllegalArgumentException("start/end 不能为 null");
         }

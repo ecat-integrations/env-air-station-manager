@@ -68,7 +68,7 @@ DDL 手动 apply（无自动迁移）：`src/main/resources/sql/asm_data.sql`（
 |---|---|
 | `GET /snapshot?unit=standard\|custom` | 站房设备实时态（attr 行带 status 枚举/attrGroup 分组键；activeAlarms=活跃报警明细） |
 | `GET /stream?token=` | 总览 SSE 长连接（具名帧 device.data.update；帧含双单位值+status+ruleAlarmActive） |
-| `GET /history` | granularity / params / mode / unit / start / end / 分页；行含 `value`（数值均值）与 `value_text`（非数值统计值，互斥） |
+| `GET /history` | granularity / params / mode / unit / start / end / 分页；行含 `value`（数值均值）与 `value_text`（非数值统计值，互斥）；窗口上限与 SDK 一致（MINUTE/FIVE_MIN ≤31 天、HOUR ≤400 天） |
 | `GET /stat-params` | 可查参数目录（SDK 同源） |
 | `/alarm-rule` CRUD、`GET /alarm-record/list?status=` | 报警规则（改后热加载；list 行含 `deviceLabels`[{slot,attrs}] 中文标注；写端点 alarmType 治理：重复 400「报警标识已存在」、预置规则（settingContent configurable!=true）标识禁改 400）与记录（状态过滤可选（ACTIVE/INACTIVE）；时间窗 = episode 区间重叠（与 SDK queryAlarmEntries 同口径，持续中 ACTIVE 行默认视图可见）；行含 `device_label`/`attr_label`/`trigger_time`(=start_time)/`recover_time`(=end_time)/`duration_ms`(活跃行 null)；alarmType 为语义化标识如 `water_leak`/`intrusion`，合法值=seed 16 类+用户新建） |
 | `POST /control`、`GET /control-record/list`、`GET /control/{id}` | 控制下发（本站 web，origin=LOCAL）、审计查询、单条终态查询（仅 SSE 重连补偿用，非轮询通道） |

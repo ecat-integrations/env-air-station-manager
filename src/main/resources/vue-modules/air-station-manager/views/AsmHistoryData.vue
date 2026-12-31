@@ -1,19 +1,22 @@
 <template>
   <!--
-    历史数据（路由 name=history_data）：ruoyi 原生形态——el-form :inline 搜索区（粒度/时间窗/区间/单位/
-    参数触发）+ mb8 操作行（导出/视图切换）+ 结果主体（列表/曲线）占满剩余视口（页面级不滚动，表格内部滚）。
-    参数选择走 dialog：搜索区只读输入框回显「首项中文 等 N 项」单行，点开弹窗内勾选（设备分组+组级全选+
-    搜索过滤），确定才回填勾选并重查。
+    历史数据（路由 name=history_data）：灰底圆角查询条件卡片（分组行：粒度/时间/参数；
+    区间与单位折进可展开次要行；参数 chips 摘要 + 行内展开面板按设备分类分区、多列瀑布流设备块 + 紧凑胶囊勾选）
+    + 右侧视图切换（列表/曲线、分图/合并）与查询/导出/重置操作；结果主体（列表/曲线）占满剩余视口
+    （页面级不滚动，表格内部滚）。结果区滚动/滚轮下滑时展开区连续渐变收起为单行紧凑摘要条，回到顶部或点击展开恢复。
     列契约：表格/导出列头 = 勾选集全集（checkedKeys 顺序），无数据参数照常占列；网格格缺桶时
     数值参数显 '-'、非数值参数显 '--'；当前粒度不可物化的参数查询时跳过（提交集=可物化子集）但
     列头保留，悬浮「当前粒度不物化」。
-    查询流（等间隔网格分页，前端主导）：GET /asm-monitor/history（降序桶行）→ 前端按 uid:attrId
-    分组透视进「窗口网格」——tick 全集=窗口内按粒度对齐的全部时刻（统计桶标即对齐边界），
+    查询流（等间隔网格分页，前端主导）：GET /asm-monitor/history（降序桶行）→
+    前端按 uid:attrId 分组透视进「窗口网格」——tick 全集=查询区间内按粒度对齐的桶标（FRONT=floor
+    左沿 / BACK=ceil 右沿，结束时刻按 now 封顶、HOUR 过滤未结束桶；见 utils/historyQuery）。
     total=tick 数（pager「共 N 条」=N 个时刻），每页固定 N 个 tick（200/500/1000）按时间段倒序切页：
-    第 1 页=窗口末段最新段、翻页向更早、页内时刻亦降序（页序/页内/表格/CSV 同一降序口径）。每页
-    请求以页 tick 区间为查询窗（pageNum=1、order=DESC、pageSize=页 tick 数×参数数且≥2000 护栏），
-    响应行按 dataTime 对位进网格，无数据的 tick 照常成行——不再出现扁平行集分页下「参数历史起点
-    异构 → 首页整页单列 / 后页页行数骤减」的形态（响应 total/count 字段保留但不再作为 pager 依据）。
+    第 1 页=窗口末段最新段、翻页向更早、页内时刻亦降序（页序/页内/表格/CSV 同一降序口径）。列表页
+    请求以页 tick 区间为查询窗（pageNum=1、order=DESC、pageSize=页 tick 数×参数数且≥2000 护栏）；
+    **曲线与导出按完整查询区间取数**（全窗分段/缓存）：曲线轴恒覆盖查询区间，
+    不受列表分页影响，曲线模式下隐藏列表分页器；响应行按 dataTime 对位进网格，无数据的 tick 照常成行。
+    默认时间窗=今天 00:00 → 次日 00:00，支持 ←/今天/→ 按日快捷平移；时间范围上限（单次跨度 31/400 天）与
+    后端 AsmHistoryQueryService 同源（validateHistoryRange），超限前端拦截并显示问号说明。
     参数候选池来自 GET /asm-monitor/stat-params（与 Java SDK listStatParams 同源；
     按 applicableGranularityMask 置灰当前粒度不可物化的参数，勾选态保留但查询时跳过）。
     契约字段（后端并行追加，缺失回退）：stat-params 行 display_unit（缺→storageUnit）/
@@ -27,101 +30,260 @@
     「无数据≠正常」）、STATE（状态串）不画（分类域无自然序，表格读）、数值=折线。合并模式仅数值
     （ALARM 带只在分图）；CSV 值列导 value_text，仅数值参数跟「有效/总数」计数列（非数值不跟）。
   -->
-  <div class="asm-page asm-history">
-    <!-- 搜索区：ruoyi 原生 el-form :inline 平铺；@submit.prevent 阻原生隐式提交（Enter 整页刷新） -->
-    <el-form class="asm-filter" :inline="true" @submit.prevent>
-      <el-form-item label="粒度">
-        <el-radio-group v-model="filter.granularity" @change="search">
-          <el-radio-button v-for="g in GRANULARITY" :key="g.value" :value="g.value">{{ g.label }}</el-radio-button>
-        </el-radio-group>
-      </el-form-item>
-      <el-form-item label="时间">
-        <!--
-          时间线上格式逐字节不变：value-format 'YYYY-MM-DDTHH:mm:ss'（含 T 含秒壁钟串，
-          后端按原 datetime-local 同串解析）；range 双端数组经 timeRange computed 拆回
-          filter.start/filter.end，提交代码路径零改动。默认窗=近 1 小时。
-        -->
-        <el-date-picker
-          v-model="timeRange"
-          type="datetimerange"
-          value-format="YYYY-MM-DDTHH:mm:ss"
-          range-separator="~"
-          start-placeholder="开始时间"
-          end-placeholder="结束时间"
-          :clearable="false"
-          style="width: 360px"
-        />
-      </el-form-item>
-      <el-form-item label="区间">
-        <el-radio-group v-model="filter.mode" @change="search">
-          <el-tooltip v-for="m in MODES" :key="m.value" :content="MODE_HINTS[m.value]" placement="top">
-            <el-radio-button :value="m.value">{{ m.label }}</el-radio-button>
-          </el-tooltip>
-        </el-radio-group>
-      </el-form-item>
-      <el-form-item label="单位">
-        <el-radio-group v-model="filter.unit" @change="search">
-          <el-radio-button v-for="u in UNITS" :key="u.value" :value="u.value">{{ u.label }}</el-radio-button>
-        </el-radio-group>
-      </el-form-item>
-      <el-form-item label="参数">
-        <!--
-          只读触发框（ruoyi 树选择形态）：回显单行「首项中文 等 N 项」（单项直接显示），完整清单在弹窗/
-          表格列头看。@click 经 attrs 落到内层 input（element-plus inheritAttrs:false），点输入区即弹窗；
-          suffix 手工放清除（checked 非空才显，el-input readonly 下原生 clearable 图标不渲染）+ 下拉箭头。
-        -->
-        <el-input
-          :model-value="paramSummaryText"
-          readonly
-          placeholder="选择参数..."
-          class="asm-param-input"
-          @click="openParamDialog"
-        >
-          <template #suffix>
-            <el-icon v-if="checked.length" class="asm-param-clear" title="清空已选参数" @click.stop="clearAllChecked"><CircleClose /></el-icon>
-            <el-icon class="asm-param-arrow" @click="openParamDialog"><ArrowDown /></el-icon>
-          </template>
-        </el-input>
-      </el-form-item>
-      <el-form-item>
-        <el-button type="primary" icon="Search" :loading="loading" @click="search">搜索</el-button>
-        <el-button icon="Refresh" @click="resetQuery">重置</el-button>
-      </el-form-item>
-    </el-form>
-
-    <!-- 操作行（ruoyi mb8 风格）：导出 + 单位及修约 | 右侧视图切换（列表/曲线；曲线态再切分图/合并） -->
-    <el-row :gutter="10" class="mb8 asm-result-head">
-      <el-col :span="1.5">
-        <el-button type="warning" plain icon="Download" :loading="exporting" :disabled="!submittableKeys.length" @click="exportCsv">导出</el-button>
-      </el-col>
-      <el-col :span="1.5">
-        <el-button plain icon="Setting" @click="openUnitDialog">单位及修约</el-button>
-      </el-col>
-      <el-col :span="20" class="asm-view-col">
-        <el-radio-group v-model="viewMode">
-          <el-radio-button value="list">列表</el-radio-button>
-          <el-radio-button value="chart">曲线</el-radio-button>
-        </el-radio-group>
-        <template v-if="viewMode === 'chart'">
-          <el-radio-group v-model="chartLayout" class="asm-chart-layout">
-            <el-radio-button value="split">分图</el-radio-button>
-            <el-radio-button value="merge">合并</el-radio-button>
+  <div ref="pageRef" class="asm-page asm-history">
+    <!--
+      查询条件卡片：灰底圆角卡片 + 分组行（粒度 / 时间 / 参数），区间与单位折进
+      可展开次要行；参数以 chips 摘要 + 行内展开分组勾选；右侧视图切换（列表/曲线、分图/合并）+ 查询/导出。
+    -->
+    <div class="asm-filter">
+      <!-- 紧凑单行条：结果区滚动/滚轮下滑时由展开区连续渐变折叠而来（宽度变窄自动换行，仍保持一体摘要） -->
+      <div class="asm-filter-compact" :style="compactFilterStyle" @click="onCompactBarClick">
+        <div class="asm-compact-line">
+          <div class="asm-compact-main">
+            <label class="asm-compact-field" @click.stop>
+              <span>粒度</span>
+              <select v-model="filter.granularity" @change="search">
+                <option v-for="g in GRANULARITY" :key="g.value" :value="g.value">{{ g.label }}</option>
+              </select>
+            </label>
+            <label class="asm-compact-field" @click.stop>
+              <span>开始</span>
+              <input type="datetime-local" step="1" v-model="filter.start" />
+            </label>
+            <label class="asm-compact-field" @click.stop>
+              <span>结束</span>
+              <input type="datetime-local" step="1" v-model="filter.end" />
+            </label>
+            <label class="asm-compact-field asm-compact-param" @click.stop>
+              <span>参数</span>
+              <el-tree-select
+                :model-value="checked"
+                :data="compactParamTree"
+                :props="compactTreeProps"
+                multiple
+                show-checkbox
+                collapse-tags
+                collapse-tags-tooltip
+                clearable
+                :render-after-expand="false"
+                default-expand-all
+                placeholder="选择参数"
+                size="small"
+                class="asm-compact-param-select"
+                :z-index="3000"
+                teleported
+                node-key="id"
+                @update:model-value="onCompactParamChange"
+              />
+            </label>
+            <div class="asm-filter-actions" @click.stop>
+              <div class="asm-seg-group">
+                <button type="button" class="asm-seg" :class="{ on: viewMode === 'list' }" @click="viewMode = 'list'">列表</button>
+                <button type="button" class="asm-seg" :class="{ on: viewMode === 'chart' }" @click="switchChart">曲线</button>
+              </div>
+              <div v-if="viewMode === 'chart'" class="asm-seg-group">
+                <button type="button" class="asm-seg" :class="{ on: chartLayout === 'split' }" @click="chartLayout = 'split'">分图</button>
+                <button type="button" class="asm-seg" :class="{ on: chartLayout === 'merge' }" @click="chartLayout = 'merge'">合并</button>
+              </div>
+              <div class="asm-filter-query">
+                <button type="button" class="asm-primary-btn" :disabled="loading" @click="onQuery">查询</button>
+                <button type="button" class="asm-ghost-btn" :disabled="loading || exporting || !submittableKeys.length" @click="exportCsv">{{ exporting ? '导出中…' : '导出' }}</button>
+                <button type="button" class="asm-ghost-btn" :disabled="loading" @click="resetQuery">重置</button>
+              </div>
+            </div>
+          </div>
+          <button type="button" class="asm-compact-expand" title="展开查询条件" @click.stop="expandFilter">
+            <el-icon><ArrowDown /></el-icon>
+          </button>
+        </div>
+      </div>
+      <div ref="fullFilterRef" class="asm-filter-full" :style="fullFilterStyle">
+        <!-- 粒度行：空白处/右侧箭头展开「区间 + 单位」次要条件 -->
+        <div class="asm-filter-row is-expandable" :class="{ open: showMoreFilters }" @click="onFilterRowClick($event, 'more')">
+          <span class="asm-filter-name"><span class="asm-filter-label">粒度</span></span>
+          <el-radio-group v-model="filter.granularity" @change="search" @click.stop>
+            <el-radio-button v-for="g in GRANULARITY" :key="g.value" :value="g.value">{{ g.label }}</el-radio-button>
           </el-radio-group>
-          <span v-if="sameUnit" class="asm-merge-hint">单位相同可合并</span>
-          <!-- 不画数量提示按布局区分（消解「选了怎么没画」困惑）：分图 ALARM 已出三色带，只剩 STATE 不画；
-               合并模式 ALARM/STATE 都不参与合并（限制不变），维持全量口径文案 -->
-          <span v-if="chartLayout === 'split' && stateSeriesCount" class="asm-merge-hint">{{ stateSeriesCount }} 项状态参数不画曲线（列表可查）</span>
-          <span v-else-if="chartLayout === 'merge' && nonNumericSeriesCount" class="asm-merge-hint">{{ nonNumericSeriesCount }} 项报警/状态参数不画曲线（列表可查）</span>
-        </template>
-      </el-col>
-    </el-row>
+          <button
+            type="button"
+            class="asm-row-caret"
+            :class="{ open: showMoreFilters }"
+            :aria-expanded="showMoreFilters"
+            aria-label="展开区间与单位"
+            @click.stop="toggleFilterRow('more')"
+          ><el-icon><ArrowDown /></el-icon></button>
+        </div>
 
-    <el-alert v-if="errorMsg" type="error" :closable="true" :title="errorMsg" @close="errorMsg = ''" style="margin-bottom: 8px" />
+        <!-- 次要条件：区间 + 单位（默认收起） -->
+        <div v-show="showMoreFilters" class="asm-filter-row asm-row-extra">
+          <span class="asm-filter-name">
+            <span class="asm-filter-label">区间</span>
+            <AsmHintIcon text="统计桶区间闭合端" label="区间说明" />
+          </span>
+          <el-radio-group v-model="filter.mode" @change="search">
+            <el-radio-button v-for="m in MODES" :key="m.value" :value="m.value">{{ m.label }}</el-radio-button>
+          </el-radio-group>
+          <span class="asm-filter-divider">|</span>
+          <span class="asm-filter-name">
+            <span class="asm-filter-label">展示单位及修约</span>
+            <AsmHintIcon text="自定义单位按此页历史查询偏好换算（与监控首页互不影响）；历史查询不修约，小数位仅监控页生效" label="展示单位说明" />
+          </span>
+          <el-radio-group v-model="filter.unit" @change="search">
+            <el-radio-button v-for="u in UNITS" :key="u.value" :value="u.value">{{ u.label }}</el-radio-button>
+          </el-radio-group>
+          <button type="button" class="asm-ghost-btn asm-unit-edit-btn" @click="openUnitDialog">单位及修约</button>
+        </div>
 
-    <div class="asm-result-body">
+        <!-- 时间行：开始/结束 datetime-local（秒级，壁钟串直传）+ 快捷跳日 + 右侧视图/查询/导出 -->
+        <div class="asm-filter-row">
+          <span class="asm-filter-name">
+            <span class="asm-filter-label">时间</span>
+            <AsmHintIcon v-if="rangeLimitHint" :text="rangeLimitHint" label="查询时间说明" />
+          </span>
+          <label class="asm-filter-item asm-filter-item-inline">
+            <span>开始</span>
+            <input type="datetime-local" step="1" v-model="filter.start" @keydown.enter.prevent="search" />
+          </label>
+          <label class="asm-filter-item asm-filter-item-inline">
+            <span>结束</span>
+            <input type="datetime-local" step="1" v-model="filter.end" @keydown.enter.prevent="search" />
+          </label>
+          <div class="asm-day-nav" role="group" aria-label="按日切换时间窗">
+            <button type="button" class="asm-day-nav-arrow" title="前一天" aria-label="前一天" @click="shiftWindow(-1)"><el-icon><ArrowLeft /></el-icon></button>
+            <div class="asm-day-nav-mid" :class="{ split: !isTodayWindow }">
+              <button v-if="isTodayWindow" type="button" class="asm-day-nav-today" @click="jumpToToday">今天</button>
+              <template v-else>
+                <button type="button" class="asm-day-nav-date" :title="dayNavLabel">{{ dayNavLabel }}</button>
+                <button type="button" class="asm-day-nav-back" @click="jumpToToday">回今天</button>
+              </template>
+            </div>
+            <button type="button" class="asm-day-nav-arrow" title="后一天" aria-label="后一天" @click="shiftWindow(1)"><el-icon><ArrowRight /></el-icon></button>
+          </div>
+          <div class="asm-filter-actions">
+            <div class="asm-seg-group">
+              <button type="button" class="asm-seg" :class="{ on: viewMode === 'list' }" @click="viewMode = 'list'">列表</button>
+              <button type="button" class="asm-seg" :class="{ on: viewMode === 'chart' }" @click="switchChart">曲线</button>
+            </div>
+            <div v-if="viewMode === 'chart'" class="asm-seg-group">
+              <button type="button" class="asm-seg" :class="{ on: chartLayout === 'split' }" @click="chartLayout = 'split'">分图</button>
+              <button type="button" class="asm-seg" :class="{ on: chartLayout === 'merge' }" @click="chartLayout = 'merge'">合并</button>
+            </div>
+            <div class="asm-filter-query">
+              <button type="button" class="asm-primary-btn" :disabled="loading" @click="onQuery">查询</button>
+              <button
+                type="button"
+                class="asm-ghost-btn"
+                :disabled="loading || exporting || !submittableKeys.length"
+                title="导出当前查询窗口的全部数据（非本页）"
+                @click="exportCsv"
+              >{{ exporting ? '导出中…' : '导出' }}</button>
+              <button type="button" class="asm-ghost-btn" :disabled="loading" @click="resetQuery">重置</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 参数行：chips 摘要 + 展开面板按监测首页设备分类分区（分类内多列瀑布流设备块 + 紧凑胶囊勾选） -->
+        <div class="asm-filter-row asm-param-row is-expandable" :class="{ open: showParams }" @click="onFilterRowClick($event, 'params')">
+          <span class="asm-filter-name">
+            <span class="asm-filter-label">参数</span>
+            <AsmHintIcon
+              text="勾选会被记住，下次进入自动恢复。点击分组标题或空白处，可在全选与全不选之间切换。"
+              label="参数说明"
+            />
+          </span>
+          <div v-loading="metaLoading" class="asm-param-groups">
+            <div class="asm-param-summary">
+              <span
+                v-for="chip in checkedParamChips"
+                :key="chip.key"
+                class="asm-param-chip"
+                :title="chip.title"
+              >{{ chip.label }}</span>
+              <span v-if="!checkedParamChips.length" class="asm-param-empty">未勾选参数</span>
+              <button
+                v-if="checkedParamChips.length"
+                type="button"
+                class="asm-param-clear-btn"
+                title="清空已选参数"
+                @click.stop="clearAllChecked"
+              >清空</button>
+            </div>
+            <div v-show="showParams" class="asm-row-extra asm-param-panel" @click.stop>
+              <div class="asm-param-filter-row">
+                <el-select v-model="paramDeviceUid" filterable clearable placeholder="按设备筛选（可输入搜索）" size="small" class="asm-param-device">
+                  <el-option v-for="d in devices" :key="d.uid" :value="d.uid" :label="d.label" />
+                </el-select>
+                <el-input v-model="paramKeyword" clearable placeholder="按参数搜索" size="small" class="asm-param-search" />
+              </div>
+              <div class="asm-param-cats">
+                <section v-for="g in pickerGroups" :key="g.key" class="asm-param-cat">
+                  <div class="asm-cat-head">
+                    <el-checkbox
+                      :model-value="g.all"
+                      :indeterminate="g.partial"
+                      @change="toggleCategory(g, $event)"
+                    >{{ g.name }}</el-checkbox>
+                    <span class="asm-cat-count">{{ g.selected }}/{{ g.total }}</span>
+                    <button type="button" class="asm-cat-all" @click="toggleCategory(g, !g.all)">{{ g.all ? '取消全选' : '全选' }}</button>
+                  </div>
+                  <div class="asm-param-waterfall">
+                    <div
+                      v-for="d in g.devices"
+                      :key="d.uid"
+                      class="asm-param-group"
+                      :class="{ 'is-all': groupAllChecked(d), 'is-partial': groupPartialChecked(d) }"
+                    >
+                      <div class="asm-param-head" @click="toggleGroup(d, !groupAllChecked(d))">
+                        <el-checkbox
+                          :model-value="groupAllChecked(d)"
+                          :indeterminate="groupPartialChecked(d)"
+                          @click.stop
+                          @change="toggleGroup(d, $event)"
+                        >{{ d.label }}</el-checkbox>
+                      </div>
+                      <div class="asm-param-attrs">
+                        <el-tooltip
+                          v-for="a in d.attrs"
+                          :key="a.attrId"
+                          :disabled="isAttrApplicable(a)"
+                          content="当前粒度未开启统计（勾选保留，查询时跳过）"
+                          placement="top"
+                        >
+                          <el-checkbox
+                            class="asm-param-cb"
+                            :model-value="isKeyChecked(d.uid + ':' + a.attrId)"
+                            :disabled="!isAttrApplicable(a)"
+                            @click.stop
+                            @change="toggleParamKey(d.uid + ':' + a.attrId, $event)"
+                          >{{ a.paramDisplayName || a.attrId }}{{ attrUnitLabel(a) ? ' (' + attrUnitLabel(a) + ')' : '' }}</el-checkbox>
+                        </el-tooltip>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              </div>
+              <div v-if="!devices.length && !metaLoading" class="asm-empty-inline">暂无可查参数（参数候选来自 stat-params，需先建聚合配置）</div>
+              <div v-else-if="!filteredDevices.length && !metaLoading" class="asm-empty-inline">无匹配参数</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="asm-row-caret"
+            :class="{ open: showParams }"
+            :aria-expanded="showParams"
+            aria-label="展开参数"
+            @click.stop="toggleFilterRow('params')"
+          ><el-icon><ArrowDown /></el-icon></button>
+        </div>
+      </div>
+    </div>
+
+    <p v-if="errorMsg" class="asm-err" @click="errorMsg = ''">{{ errorMsg }}</p>
+
+    <div class="asm-result-body" @scroll.capture="onBodyScrollCapture">
       <!-- 列表：v-if=series 非空（勾选集即列契约）——全窗无数据时表头仍完整、仅 0 数据行 -->
       <div v-show="viewMode === 'list'" v-loading="loading" class="asm-table-wrap">
-        <el-table v-if="series.length" :data="tableRows" size="small" border height="100%">
+        <el-table v-if="series.length" :data="tableRows" size="small" height="100%">
           <el-table-column label="时刻" min-width="170" fixed="left">
             <template #default="{ row }">{{ formatLocalDateTime(row.dataTime) }}</template>
           </el-table-column>
@@ -154,15 +316,21 @@
         <el-empty v-else-if="!loading" description="无数据（选择参数后查询）" />
       </div>
 
-      <div v-show="viewMode === 'chart'" v-loading="loading" class="asm-chart-wrap">
+      <div v-show="viewMode === 'chart'" v-loading="loading || chartLoading" class="asm-chart-wrap">
+        <!-- 曲线提示条：单位相同/不画曲线数量（仅曲线视图常驻） -->
+        <div v-if="viewMode === 'chart' && (sameUnit || (chartLayout === 'split' && stateSeriesCount) || (chartLayout === 'merge' && nonNumericSeriesCount))" class="asm-chart-hints">
+          <span v-if="sameUnit" class="asm-merge-hint">单位相同可合并</span>
+          <span v-if="chartLayout === 'split' && stateSeriesCount" class="asm-merge-hint">{{ stateSeriesCount }} 项状态参数不画曲线（列表可查）</span>
+          <span v-else-if="chartLayout === 'merge' && nonNumericSeriesCount" class="asm-merge-hint">{{ nonNumericSeriesCount }} 项报警/状态参数不画曲线（列表可查）</span>
+        </div>
         <!--
-          分图（ADM 形态）：每参数独立 echarts 实例（单 grid 单 series 简单 option）+ CSS grid 排列；
+          分图：每参数独立 echarts 实例（单 grid 单 series 简单 option）+ CSS grid 排列；
           跨子图 tooltip/axisPointer 联动由官方 echarts.connect 组队提供。（实例一律 markRaw 后入
           data——经 reactive Proxy 驱动 echarts 会破坏 tooltip 挂载，见 bug-record-20260908-233000）
         -->
         <div v-if="chartLayout === 'split'" class="asm-split-grid">
           <!-- 数值 series=折线格、ALARM series=三色带格（矮格），STATE 不出容器（不出空白格、不占 CSS grid 位）；
-               参与格共用同一份补空时间轴——connect 联动按 category 值对齐（见 buildAxis） -->
+               参与格共用同一份全查询窗时间轴（按查询区间建轴，不受列表分页影响；connect 联动按 category 值对齐） -->
           <div
             v-for="s in splitSeries"
             :key="s.key"
@@ -177,82 +345,31 @@
         <div v-if="!series.length && !loading" class="asm-chart-empty">
           <el-empty description="无数据（选择参数后查询）" />
         </div>
-        <!-- 当前布局无可画 series：区别于「无数据」的明确空态（文案按布局如实区分，见 emptyChartText） -->
-        <div v-else-if="!drawableSeries.length && !loading" class="asm-chart-empty">
-          <el-empty :description="emptyChartText" />
+        <!-- 无数据桶 / 当前布局无可画 series：区别于加载中的明确空态（曲线恒按全查询区间绘制，不分页） -->
+        <div v-else-if="chartEmptyText && !loading && !chartLoading" class="asm-chart-empty">
+          <el-empty :description="chartEmptyText" />
         </div>
       </div>
     </div>
 
     <!--
-      分页（等间隔网格分页）：total=窗口内网格 tick 数（按粒度对齐、前端计算，与后端桶行数/数据点数
-      无关）——「共 N 条」即 N 个时刻；每页 tick 数 200/500/1000，页序=时间段倒序（第 1 页=窗口末段）。
-      后端响应 total/count 字段保留但不再作为 pager 依据（count 是桶行数口径，网格分页下页边界=网格
-      边界、页大小恒定，前端按窗口算才是唯一真相）。
+      分页（等间隔网格分页，仅列表视图；自定义分页条）：total=窗口内网格 tick 数（前端计算）
+      ——「共 N 条」即 N 个时刻；每页 tick 数 200/500/1000，页序=时间段倒序（第 1 页=窗口末段）。
+      曲线视图恒按完整查询区间绘制，不分页，故曲线模式隐藏分页器。
     -->
-    <div class="asm-pager" v-if="gridReady && series.length && gridTotal">
-      <el-pagination
-        size="small"
-        background
-        layout="total, sizes, prev, pager, next, jumper"
-        :total="gridTotal"
-        :page-sizes="PAGE_SIZES"
-        :page-size="filter.pageSize"
-        :current-page="filter.pageNum"
-        @current-change="turnPage"
-        @size-change="changePageSize"
-      />
+    <div class="asm-pager" v-if="viewMode === 'list' && gridReady && series.length && gridTotal">
+      <span class="asm-pager-info">共 {{ gridTotal }} 条 · 第 {{ currentPage }}/{{ gridTotalPages }} 页</span>
+      <button type="button" class="asm-pager-btn" :disabled="currentPage <= 1 || loading" @click="turnPage(1)">首页</button>
+      <button type="button" class="asm-pager-btn" :disabled="currentPage <= 1 || loading" @click="turnPage(currentPage - 1)">上一页</button>
+      <button type="button" class="asm-pager-btn" :disabled="currentPage >= gridTotalPages || loading" @click="turnPage(currentPage + 1)">下一页</button>
+      <button type="button" class="asm-pager-btn" :disabled="currentPage >= gridTotalPages || loading" @click="turnPage(gridTotalPages)">末页</button>
+      <label class="asm-pager-size">
+        <span>每页</span>
+        <select :value="filter.pageSize" @change="changePageSize(Number($event.target.value))">
+          <option v-for="n in PAGE_SIZES" :key="n" :value="n">{{ n }}</option>
+        </select>
+      </label>
     </div>
-
-    <!-- 参数选择弹窗：草稿勾选（dialogChecked），确定才回填 checked 并重查；取消丢弃 -->
-    <el-dialog v-model="paramDialogVisible" title="选择参数" width="720px" append-to-body>
-      <div v-loading="metaLoading" class="asm-params">
-        <!-- 设备下拉搜索（filterable 可输入过滤选项）+ 参数关键字两段筛选：设备靠选不靠敲，减少输入；
-             两控件同 size="small"（高度一致，否则并排一矮一高错位） -->
-        <div class="asm-param-filter-row">
-          <el-select v-model="paramDeviceUid" filterable clearable placeholder="按设备筛选（可输入搜索）" size="small" class="asm-param-device">
-            <el-option v-for="d in devices" :key="d.uid" :value="d.uid" :label="d.label" />
-          </el-select>
-          <el-input
-            v-model="paramKeyword"
-            clearable
-            placeholder="按参数搜索"
-            size="small"
-            class="asm-param-search"
-          />
-        </div>
-        <div class="asm-param-groups">
-          <div v-for="d in filteredDevices" :key="d.uid" class="asm-param-group">
-            <div class="asm-param-head">
-              <el-checkbox
-                :model-value="groupAllChecked(d)"
-                :indeterminate="groupPartialChecked(d)"
-                @change="toggleGroup(d, $event)"
-              >{{ d.label }}</el-checkbox>
-            </div>
-            <el-checkbox-group v-model="dialogChecked" class="asm-param-attrs">
-              <el-tooltip
-                v-for="a in d.attrs"
-                :key="a.attrId"
-                :disabled="isAttrApplicable(a)"
-                content="当前粒度未开启统计（勾选保留，查询时跳过）"
-                placement="top"
-              >
-                <el-checkbox class="asm-param-cb" :value="d.uid + ':' + a.attrId" :disabled="!isAttrApplicable(a)">
-                  {{ a.paramDisplayName || a.attrId }}{{ attrUnitLabel(a) ? ' (' + attrUnitLabel(a) + ')' : '' }}
-                </el-checkbox>
-              </el-tooltip>
-            </el-checkbox-group>
-          </div>
-        </div>
-        <div v-if="!devices.length && !metaLoading" class="asm-empty-inline">暂无可查参数（参数候选来自 stat-params，需先建聚合配置）</div>
-        <div v-else-if="!filteredDevices.length && !metaLoading" class="asm-empty-inline">无匹配参数</div>
-      </div>
-      <template #footer>
-        <el-button @click="paramDialogVisible = false">取 消</el-button>
-        <el-button type="primary" @click="confirmParamDialog">确 定</el-button>
-      </template>
-    </el-dialog>
 
     <!-- 历史查询单位偏好（HISTORY purpose）：与配置页>单位偏好同源同端点（PUT config-unit），
          一处保存两处生效；编辑口径复用配置页单位 tab 行形态（设备选择 + 参数行单位下拉）。 -->
@@ -303,6 +420,14 @@ import { markRaw } from 'vue'
 import { queryHistory, listStatParams, getSnapshot, getConfigUnit, putConfigUnit } from '@/api/asm'
 import { formatLocalDateTime, formatLocalInputSeconds } from '@/utils/datetime'
 import { downloadCsv, EXPORT_PAGE_TICKS, EXPORT_MAX_ROWS } from '@/utils/historyExport'
+import {
+  buildGridWindow, gridSegment, pageTicksDesc, allTicksAsc,
+  validateHistoryRange, historyRangeLimitHint, todayRangeInputs, shiftRangeByDays, isTodayRange,
+} from '@/utils/historyQuery'
+import { DEVICE_GROUPS, catalogOf } from '@/utils/deviceCatalog'
+import AsmHintIcon from '../components/AsmHintIcon.vue'
+
+const COLLAPSE_RANGE = 160
 
 // 粒度 → applicableGranularityMask 位（与后端 AsmGranularityMask 同定义：bit0=minute/bit1=5min/bit2=hour）
 const GRANULARITY_BIT = { MINUTE: 1, FIVE_MIN: 2, HOUR: 4 }
@@ -312,15 +437,11 @@ const GRANULARITY = [
   { value: 'FIVE_MIN', label: '5分钟' },
   { value: 'HOUR', label: '小时' },
 ]
-// 区间按钮文案简化为 后标/前标，原语义 (L,R]/[S,E) 经悬浮说明保留
+// 区间按钮文案：直接带出闭合端语义 (L,R]/[S,E)
 const MODES = [
-  { value: 'BACK', label: '后标' },
-  { value: 'FRONT', label: '前标' },
+  { value: 'BACK', label: '后标 (L,R]' },
+  { value: 'FRONT', label: '前标 [S,E)' },
 ]
-const MODE_HINTS = {
-  BACK: '后标 (L,R]：统计桶按闭合右端归属',
-  FRONT: '前标 [S,E)：统计桶按闭合左端归属',
-}
 const UNITS = [
   { value: 'custom', label: '自定义' },
   { value: 'standard', label: '标准' },
@@ -335,6 +456,9 @@ const PAGE_SIZES = [200, 500, 1000]
  * 钳位时表现为部分格无数据，不崩页），10 参数×1000/页=10000 在护栏内。
  */
 const GRID_MIN_QUERY_PAGE_SIZE = 2000
+
+/** REST 侧 pageSize 护栏上限（与后端 AsmHistoryQueryController.MAX_REST_PAGE_SIZE 对齐）。 */
+const MAX_REST_PAGE_SIZE = 20000
 
 // 参数勾选记忆（uid:attrId 数组）：跨会话恢复用户粘性选择
 const CHECKED_STORAGE_KEY = 'asm-history-checked'
@@ -379,59 +503,6 @@ function buildSeries(checkedKeys, rows, metaByKey) {
 }
 
 /**
- * 等间隔网格分页的窗口网格（本页唯一分页模型的纯函数）：tick 全集=窗口 [start,end] 内按粒度对齐的
- * 全部网格边界时刻（firstMs=进位对齐、lastMs=舍位对齐，两端含）。total=tick 数而非数据点数——
- * 无数据的 tick 照常成行（等间隔网格：时刻连续、缺数据显占位），不再随参数历史起点异构而塌缩。
- * 步长取自 GRANULARITY_STEP_MS（与后端 AsmStatGranularity.interval 同定义，桶标即对齐边界）。
- * @param {string} startStr 窗口起（datetime-local 线上串，本地壁钟）
- * @param {string} endStr 窗口止（同上）
- * @param {number} stepMs 粒度步长 ms
- * @param {number} pageSize 每页 tick 数
- * @returns {{firstMs: number, lastMs: number, stepMs: number, pageSize: number, total: number, pages: number}|null} null=窗口内无对齐时刻（不足一个步长）
- */
-function buildGridWindow(startStr, endStr, stepMs, pageSize) {
-  const startMs = new Date(startStr).getTime()
-  const endMs = new Date(endStr).getTime()
-  if (Number.isNaN(startMs) || Number.isNaN(endMs) || !(stepMs > 0) || !(pageSize > 0)) return null
-  const firstMs = Math.ceil(startMs / stepMs) * stepMs
-  const lastMs = Math.floor(endMs / stepMs) * stepMs
-  if (lastMs < firstMs) return null
-  const total = (lastMs - firstMs) / stepMs + 1
-  // pageSize 入窗（非独立传参）：页切分档位与窗口绑定成单一真相——切页/请求窗/行展开必须用同一个
-  // 窗口对象，混用两套档位（浏览档 vs 导出档）会切出越界段（start>end 请求，实测缺陷）
-  return { firstMs, lastMs, stepMs, pageSize, total, pages: Math.ceil(total / pageSize) }
-}
-
-/**
- * 网格第 k 页（1 起，倒序切页）的 tick 序号区间 [fromIdx,toIdx]（全集升序 0 基含两端）：
- * fromIdx=total-k*N 截到 0（末页余量）、toIdx=total-(k-1)*N-1；页越界钳回末页（窗口/页大小
- * 变更后的陈旧页码）。页切分与请求窗、行展开共用本索引，保证「页=时间段」单一真相。
- */
-function gridPageIndex(win, pageNum) {
-  const page = Math.min(Math.max(pageNum, 1), win.pages)
-  const n = win.pageSize
-  return {
-    fromIdx: Math.max(0, win.total - page * n),
-    toIdx: Math.min(win.total - (page - 1) * n - 1, win.total - 1),
-  }
-}
-
-/**
- * 网格第 k 页 → 后端查询窗：页 tick 区间的 [start,end) 表达——上限多让一个步长，后端「前闭后开」
- * 窗口才恰好含入段末 tick 的桶标（段边界=网格边界，页间不重不漏）。
- * @returns {{start: string, end: string}} datetime-local 线上串（对齐时刻秒位恒 00，无精度损失）
- */
-function gridSegment(win, pageNum) {
-  const { fromIdx, toIdx } = gridPageIndex(win, pageNum)
-  const loMs = win.firstMs + fromIdx * win.stepMs
-  const hiMs = win.firstMs + toIdx * win.stepMs
-  return {
-    start: formatLocalInputSeconds(new Date(loMs)),
-    end: formatLocalInputSeconds(new Date(hiMs + win.stepMs)),
-  }
-}
-
-/**
  * 网格透视图（降序 ticks × series → 行集）：每个 tick 恒生成一行，cells 按 dataTime(ms) 对位填充
  * （cells 缺键=该 series 此 tick 无桶，占位由调用方按 series 类别定）。表格/曲线/导出共用同一展开；
  * 桶行→tick 按 ms 精确对位的依据=物化桶标即网格边界（对齐写入），越界/错位行在契约外不存在。
@@ -473,9 +544,6 @@ const BAND_LEGEND_RICH = {
   normal: { color: BAND_NORMAL_COLOR, fontSize: 10 },
   none: { color: BAND_NONE_COLOR, fontSize: 10 },
 }
-// 粒度 → 桶步长 ms（与后端 AsmStatGranularity.interval 同定义：分钟/5分钟/小时）
-const GRANULARITY_STEP_MS = { MINUTE: 60 * 1000, FIVE_MIN: 5 * 60 * 1000, HOUR: 3600 * 1000 }
-
 /**
  * series 类别（行值域自判，stat-params 出参无类别字段——设计决策后端零改动）：
  * NUMERIC=数值折线；ALARM=值域仅 normal/alarm → 三色状态带；STATE=其余状态串 → 不画（表格读）。
@@ -494,16 +562,23 @@ function seriesKind(s) {
 
 export default {
   name: 'history_data',
+  components: { AsmHintIcon },
   data() {
-    const now = new Date()
+    const today = todayRangeInputs()
     return {
-      GRANULARITY, MODES, MODE_HINTS, UNITS, PAGE_SIZES,
+      GRANULARITY, MODES, UNITS, PAGE_SIZES,
+      showMoreFilters: false,
+      showParams: false,
+      compactTreeProps: { label: 'label', children: 'children', value: 'id', disabled: 'disabled' },
+      // 滚动联动折叠进度（0=全部展开，COLLAPSE_RANGE=收起为单行紧凑条）
+      collapsePx: 0,
+      fullFilterHeight: 280,
       filter: {
         granularity: 'HOUR',
         mode: 'BACK',
         unit: 'custom',
-        start: formatLocalInputSeconds(new Date(now.getTime() - 3600 * 1000)),
-        end: formatLocalInputSeconds(now),
+        start: today.start,
+        end: today.end,
         pageNum: 1,
         pageSize: 200,
       },
@@ -513,8 +588,19 @@ export default {
       paramDeviceUid: '',
       metaLoading: false,
       loading: false,
+      chartLoading: false,
       exporting: false,
       rows: [],
+      // 全查询窗桶行缓存（曲线/导出共用）：allRowsSig=缓存对应的查询条件签名，
+      // 条件变化即失效；allRowsPromise 去重同签名并发请求。曲线恒按全窗绘制，与列表当前页解耦。
+      allRows: null,
+      allRowsSig: '',
+      allRowsPromise: null,
+      allRowsPromiseSig: '',
+      loadSeq: 0,
+      // 网格窗口的 now 锚点（响应式）：每次查询/导出时刷新，使「结束时刻按 now 封顶 + HOUR 未结束桶过滤」
+      // 在用户再次点查询时按新 now 重算（computed 缓存不因 Date.now() 变化而失效）
+      nowMs: Date.now(),
       // 当前筛选下已成功取数（网格行/分页器的渲染闸）：查询失败/清参时不渲染占位网格行，
       // 免「错误横幅下出现整页 '-' 空行」的误导形态
       gridReady: false,
@@ -529,9 +615,6 @@ export default {
       mergeChart: null,   // 合并图实例（每渲染重建，markRaw）
       splitCharts: {},    // 分图：series key → 独立实例（每渲染重建，markRaw）
       splitEls: {},       // 分图：series key → 容器元素（函数 ref 收集）
-      // 参数选择弹窗：dialogChecked=草稿（打开时从 checked 拷贝，确定才回填并重查，取消丢弃）
-      paramDialogVisible: false,
-      dialogChecked: [],
       // 单位及修约弹窗（HISTORY purpose）：snapshot 供设备/参数中文名与单位候选，config-unit 供已存偏好回显
       unitDialogVisible: false,
       unitLoading: false,
@@ -544,17 +627,6 @@ export default {
     }
   },
   computed: {
-    // el-date-picker(datetimerange) 双端数组 ↔ filter.start/end 单值串的桥；
-    // 提交侧仍读 filter.start/filter.end（线上格式由 value-format 逐字节保证，queryHistory 调用点零改动）。
-    timeRange: {
-      get() {
-        return [this.filter.start, this.filter.end]
-      },
-      set([start, end]) {
-        this.filter.start = start
-        this.filter.end = end
-      },
-    },
     applicableBit() {
       return GRANULARITY_BIT[this.filter.granularity] || 0
     },
@@ -592,12 +664,103 @@ export default {
         })
         .filter(Boolean)
     },
-    // 参数触发框单行回显：单项直接显示中文名；多项=首项中文 + 「等 N 项」（完整清单见弹窗/表格列头）
-    paramSummaryText() {
-      if (!this.checked.length) return ''
-      const m = this.metaByKey.get(this.checked[0])
-      const label = m ? m.deviceLabel + '·' + m.paramName : this.checked[0]
-      return this.checked.length > 1 ? `${label} 等 ${this.checked.length} 项` : label
+    // 参数摘要 chips：勾选集顺序，参数名为显、设备·参数为悬浮全称
+    checkedParamChips() {
+      return this.checked.map((k) => {
+        const m = this.metaByKey.get(k)
+        const i = k.indexOf(':')
+        const deviceLabel = m ? m.deviceLabel : (i > 0 ? k.slice(0, i) : '')
+        const paramName = m ? m.paramName : (i > 0 ? k.slice(i + 1) : k)
+        return { key: k, label: paramName, title: deviceLabel + '·' + paramName }
+      })
+    },
+    // 紧凑条参数多级树（分类 → 设备 → 参数；叶子节点 id = uid:attrId，与 checked 同键）
+    compactParamTree() {
+      const buckets = new Map(DEVICE_GROUPS.map((g) => [g.key, { id: 'cat:' + g.key, label: g.name, children: [] }]))
+      for (const d of this.devices) {
+        const key = catalogOf(d.uid).group || 'other'
+        const target = buckets.get(key) || buckets.get('other')
+        target.children.push({
+          id: 'dev:' + d.uid,
+          label: d.label,
+          children: (d.attrs || []).map((a) => {
+            const unit = this.attrUnitLabel(a)
+            return {
+              id: d.uid + ':' + a.attrId,
+              label: (a.paramDisplayName || a.attrId) + (unit ? ' (' + unit + ')' : ''),
+              disabled: !this.isAttrApplicable(a),
+            }
+          }),
+        })
+      }
+      return [...buckets.values()].filter((g) => g.children.length)
+    },
+    compactParamNodeMap() {
+      const map = new Map()
+      const walk = (nodes) => {
+        for (const n of nodes) {
+          map.set(n.id, n)
+          if (n.children) walk(n.children)
+        }
+      }
+      walk(this.compactParamTree)
+      return map
+    },
+    // 参数选择区按监测首页设备分类分区（温湿度环境/供电/环境调节/安防/采样耗材/标气校准/其他），
+    // 分类内设备块走多列瀑布流；空分类不渲染
+    pickerGroups() {
+      const buckets = new Map(DEVICE_GROUPS.map((g) => [g.key, { key: g.key, name: g.name, devices: [] }]))
+      for (const d of this.filteredDevices) {
+        const key = catalogOf(d.uid).group || 'other'
+        const target = buckets.get(key) || buckets.get('other')
+        target.devices.push(d)
+      }
+      const out = []
+      for (const g of buckets.values()) {
+        if (!g.devices.length) continue
+        let total = 0
+        let selected = 0
+        for (const d of g.devices) {
+          for (const a of d.attrs) {
+            if (!this.isAttrApplicable(a)) continue
+            total += 1
+            if (this.checked.includes(d.uid + ':' + a.attrId)) selected += 1
+          }
+        }
+        out.push({
+          ...g,
+          total,
+          selected,
+          all: total > 0 && selected === total,
+          partial: selected > 0 && selected < total,
+        })
+      }
+      return out
+    },
+    // 滚动折叠比例与展开区/紧凑条内联样式（滚动距离连续映射，形成渐变而非瞬切）
+    collapseRatio() {
+      return Math.min(1, Math.max(0, this.collapsePx / COLLAPSE_RANGE))
+    },
+    fullFilterStyle() {
+      const c = this.collapseRatio
+      if (c <= 0.001) return {}
+      return {
+        maxHeight: `${Math.max(0, (1 - c) * this.fullFilterHeight)}px`,
+        opacity: String(Math.max(0, 1 - c)),
+        overflow: 'hidden',
+        pointerEvents: c > 0.8 ? 'none' : 'auto',
+      }
+    },
+    compactFilterStyle() {
+      const c = this.collapseRatio
+      const t = c < 0.35 ? 0 : (c - 0.35) / 0.65
+      const open = t > 0.85
+      return {
+        maxHeight: open ? 'none' : `${Math.round(t * 48)}px`,
+        opacity: String(t),
+        overflow: open ? 'visible' : 'hidden',
+        pointerEvents: open ? 'auto' : 'none',
+      }
     },
     // 提交集：勾选中当前粒度可物化的（不可物化的保留勾选态置灰、列头保留，仅查询时跳过）
     submittableKeys() {
@@ -610,39 +773,69 @@ export default {
     series() {
       return buildSeries(this.checked, this.rows, this.metaByKey)
     },
-    // 当前页网格（纯派生：窗口/粒度/页大小 → tick 全集）；null=窗口不足一个粒度步长
+    // 查询条件签名（全窗缓存失效依据）：筛选 + 实际提交参数集 + 生效网格边界（now 封顶/未结束桶过滤）
+    querySig() {
+      const w = this.gridWindow
+      return [
+        this.filter.granularity, this.filter.mode, this.filter.unit,
+        this.filter.start, this.filter.end, this.submittableKeys.join(','),
+        w ? `${w.firstMs}:${w.lastMs}` : 'empty',
+      ].join('|')
+    },
+    // 当前查询窗（模式对齐 + now 封顶 + HOUR 未结束桶过滤，见 utils/historyQuery）；null=窗口内无桶
     gridWindow() {
       return buildGridWindow(
-        this.filter.start, this.filter.end,
-        GRANULARITY_STEP_MS[this.filter.granularity] || 0, this.filter.pageSize)
+        this.filter.start, this.filter.end, this.filter.granularity, this.filter.pageSize,
+        this.filter.mode, this.nowMs)
     },
     // pager total=窗口内网格 tick 数（N 个时刻），非后端桶行数
     gridTotal() {
       return this.gridWindow ? this.gridWindow.total : 0
     },
+    gridTotalPages() {
+      return Math.max(1, Math.ceil(this.gridTotal / Math.max(1, this.filter.pageSize)))
+    },
+    currentPage() {
+      return Math.min(Math.max(this.filter.pageNum, 1), this.gridTotalPages)
+    },
+    rangeLimitHint() {
+      return historyRangeLimitHint(this.filter.granularity)
+    },
+    isTodayWindow() {
+      return isTodayRange(this.filter.start, this.filter.end)
+    },
+    dayNavLabel() {
+      const s = this.filter.start
+      return s ? String(s).slice(0, 10) : '今天'
+    },
     // 当前页网格行（降序，表格直用不反转）：tick 恒成行，cells 缺键=该 series 此刻无桶
     tableRows() {
       if (!this.gridReady || !this.gridWindow || !this.series.length) return []
-      const win = this.gridWindow
-      const { fromIdx, toIdx } = gridPageIndex(win, this.filter.pageNum)
-      const ticks = []
-      for (let i = toIdx; i >= fromIdx; i--) ticks.push(win.firstMs + i * win.stepMs)
-      return gridPivotRows(ticks, this.series)
+      return gridPivotRows(pageTicksDesc(this.gridWindow, this.filter.pageNum), this.series)
+    },
+    // 曲线数据源 series：曲线模式用全查询窗缓存行（allRows），列表模式回落当前页 series。
+    // 曲线点数/值域判定均基于全窗，不再受列表分页（pageSize/当前页）影响——修复「曲线区间与查询区间不对应」。
+    chartSourceSeries() {
+      if (this.viewMode === 'chart' && this.allRows != null) {
+        return buildSeries(this.checked, this.allRows, this.metaByKey)
+      }
+      return this.series
     },
     sameUnit() {
-      return this.series.length > 1 && this.series.every((s) => (s.unit || '') === (this.series[0].unit || ''))
+      const list = this.viewMode === 'chart' ? this.chartSourceSeries : this.series
+      return list.length > 1 && list.every((s) => (s.unit || '') === (list[0].unit || ''))
     },
     // 曲线参与集=数值 series（seriesKind 行值域自判：value_text 空集=数值，stat-params 无类别字段拿到行才能判）
     chartSeries() {
-      return this.series.filter((s) => seriesKind(s) === 'NUMERIC')
+      return this.chartSourceSeries.filter((s) => seriesKind(s) === 'NUMERIC')
     },
     // STATE series（状态串）数 → 分图不画曲线提示文案用
     stateSeriesCount() {
-      return this.series.filter((s) => seriesKind(s) === 'STATE').length
+      return this.chartSourceSeries.filter((s) => seriesKind(s) === 'STATE').length
     },
     // 分图参与集：数值折线 + ALARM 三色带（保持勾选顺序混排）；STATE 不参与
     splitSeries() {
-      return this.series.filter((s) => seriesKind(s) !== 'STATE')
+      return this.chartSourceSeries.filter((s) => seriesKind(s) !== 'STATE')
     },
     // 当前布局可画 series（渲染清场与空态判定共用口径）：分图=数值+ALARM 带，合并=仅数值
     drawableSeries() {
@@ -654,9 +847,15 @@ export default {
         ? '所选参数均为状态类，不绘制曲线（见列表）'
         : '所选参数均为报警/状态类，不参与合并（见分图/列表）'
     },
+    // 曲线空态总文案（无桶窗口 / 无可画 series 分因提示；空串=可渲染）
+    chartEmptyText() {
+      if (!this.gridWindow || !this.gridTotal) return '查询区间内无可展示的数据桶'
+      if (!this.drawableSeries.length) return this.emptyChartText
+      return ''
+    },
     // 非数值 series 数（合并模式提示文案用）
     nonNumericSeriesCount() {
-      return this.series.length - this.chartSeries.length
+      return this.chartSourceSeries.length - this.chartSeries.length
     },
     // 弹窗设备候选：仅含数值参数（attrGroup==2）的设备——单位只对数值行有意义（配置页同口径）
     unitDevices() {
@@ -667,9 +866,9 @@ export default {
     },
   },
   watch: {
-    // 切到曲线：容器 v-show 生效后（nextTick）再 init/渲染，避免隐藏容器 0 尺寸初始化
+    // 切到曲线：按全查询窗拉齐数据（命中缓存则不重复请求），容器 v-show 生效后再 init/渲染
     viewMode(v) {
-      if (v === 'chart') this.$nextTick(() => this.renderChart())
+      if (v === 'chart') this.openChart()
     },
     chartLayout() {
       this.renderChart()
@@ -681,6 +880,7 @@ export default {
   mounted() {
     this.loadMeta()
     window.addEventListener('resize', this.resize)
+    if (this.$refs.pageRef) this.$refs.pageRef.addEventListener('wheel', this.onPageWheel, { passive: false })
   },
   // keep-alive 复活：容器尺寸可能已变（离开期间窗口缩放/侧栏折叠），补一次 resize
   activated() {
@@ -688,6 +888,7 @@ export default {
   },
   beforeUnmount() {
     window.removeEventListener('resize', this.resize)
+    if (this.$refs.pageRef) this.$refs.pageRef.removeEventListener('wheel', this.onPageWheel)
     this.disposeAllCharts()
   },
   methods: {
@@ -704,38 +905,184 @@ export default {
       const m = this.metaByKey.get(s.key)
       return !m || (m.mask & this.applicableBit) !== 0
     },
+    isKeyChecked(key) {
+      return this.checked.includes(key)
+    },
     groupAllChecked(d) {
       const app = d.attrs.filter((a) => this.isAttrApplicable(a))
-      return app.length > 0 && app.every((a) => this.dialogChecked.includes(d.uid + ':' + a.attrId))
+      return app.length > 0 && app.every((a) => this.checked.includes(d.uid + ':' + a.attrId))
     },
     groupPartialChecked(d) {
       const app = d.attrs.filter((a) => this.isAttrApplicable(a))
-      const n = app.filter((a) => this.dialogChecked.includes(d.uid + ':' + a.attrId)).length
+      const n = app.filter((a) => this.checked.includes(d.uid + ':' + a.attrId)).length
       return n > 0 && n < app.length
     },
     // 组级全选只作用于可物化参数；取消则清整组（含置灰勾选项——用户取消意图明确）。
-    // 只改草稿 dialogChecked，确定才回填 checked 并重查。
+    // 直接回填 checked 持久化并重查（列表模式只查当前页，曲线模式按全窗缓存刷新）。
     toggleGroup(d, val) {
       if (val) {
         const appKeys = d.attrs.filter((a) => this.isAttrApplicable(a)).map((a) => d.uid + ':' + a.attrId)
-        this.dialogChecked = [...new Set([...this.dialogChecked, ...appKeys])]
+        this.checked = [...new Set([...this.checked, ...appKeys])]
       } else {
         const groupKeys = new Set(d.attrs.map((a) => d.uid + ':' + a.attrId))
-        this.dialogChecked = this.dialogChecked.filter((k) => !groupKeys.has(k))
+        this.checked = this.checked.filter((k) => !groupKeys.has(k))
+      }
+      this.persistChecked()
+      this.seriesKindMemo = {}
+      this.search()
+    },
+    toggleParamKey(key, checked) {
+      if (checked) {
+        if (!this.checked.includes(key)) this.checked = [...this.checked, key]
+      } else {
+        this.checked = this.checked.filter((k) => k !== key)
+      }
+      this.persistChecked()
+      this.seriesKindMemo = {}
+      this.search()
+    },
+    // 设备分类级全选/取消（只作用于当前粒度可物化参数）
+    toggleCategory(g, val) {
+      if (val) {
+        const add = []
+        for (const d of g.devices) {
+          for (const a of d.attrs) {
+            if (this.isAttrApplicable(a)) add.push(d.uid + ':' + a.attrId)
+          }
+        }
+        this.checked = [...new Set([...this.checked, ...add])]
+      } else {
+        const drop = new Set()
+        for (const d of g.devices) {
+          for (const a of d.attrs) drop.add(d.uid + ':' + a.attrId)
+        }
+        this.checked = this.checked.filter((k) => !drop.has(k))
+      }
+      this.persistChecked()
+      this.seriesKindMemo = {}
+      this.search()
+    },
+    // 查询卡片可展开行（区间/单位、参数分组）与视图切换
+    toggleFilterRow(key) {
+      if (key === 'more') this.showMoreFilters = !this.showMoreFilters
+      else if (key === 'params') this.showParams = !this.showParams
+    },
+    onFilterRowClick(e, key) {
+      if (e.target.closest('input, select, textarea, button, a, label, .el-radio-group, .el-radio-button, .el-checkbox, .el-select, .el-input, .asm-hint, .asm-row-extra, .asm-param-panel')) return
+      this.toggleFilterRow(key)
+    },
+    switchChart() {
+      this.viewMode = 'chart'
+    },
+    // 查询按钮：先收起展开的条件行再查询
+    onQuery() {
+      this.showMoreFilters = false
+      this.showParams = false
+      this.search()
+    },
+    // —— 单行紧凑查询条：结果区滚动联动折叠 / 恢复 ——
+    captureFullFilterHeight() {
+      const el = this.$refs.fullFilterRef
+      if (el && this.collapsePx <= 0) this.fullFilterHeight = Math.max(el.scrollHeight, 80)
+    },
+    expandFilter() {
+      this.collapsePx = 0
+    },
+    // 紧凑条树选择变更：只取叶子参数键（勾父级=勾全部子参数），保留当前粒度不可物化的已勾选项
+    onCompactParamChange(val) {
+      const keys = new Set()
+      const collect = (node) => {
+        if (node.children && node.children.length) node.children.forEach(collect)
+        else keys.add(node.id)
+      }
+      const selected = Array.isArray(val) ? val : (val == null ? [] : [val])
+      for (const id of selected) {
+        const node = this.compactParamNodeMap.get(id)
+        if (node) collect(node)
+      }
+      for (const k of this.checked) {
+        const m = this.metaByKey.get(k)
+        if (m && (m.mask & this.applicableBit) === 0) keys.add(k)
+      }
+      const next = []
+      for (const k of this.checked) {
+        if (keys.has(k)) next.push(k)
+      }
+      for (const k of keys) {
+        if (!next.includes(k)) next.push(k)
+      }
+      this.checked = next
+      this.persistChecked()
+      this.seriesKindMemo = {}
+      this.search()
+    },
+    onCompactBarClick(e) {
+      if (e.target.closest('button, .asm-filter-actions, a, input, select, label, .asm-compact-field')) return
+      this.expandFilter()
+    },
+    // 当前结果区是否存在可滚动溢出容器（表格内部滚动条 / 分图网格）
+    resultScroller() {
+      const root = this.$refs.pageRef
+      if (!root) return null
+      if (this.viewMode === 'chart') {
+        const grid = root.querySelector('.asm-split-grid')
+        return grid && grid.scrollHeight > grid.clientHeight + 4 ? grid : null
+      }
+      const wraps = root.querySelectorAll('.asm-table-wrap .el-scrollbar__wrap')
+      for (const w of wraps) {
+        if (w.scrollHeight > w.clientHeight + 4) return w
+      }
+      return null
+    },
+    isWheelAtTop(e) {
+      let el = e.target
+      while (el && el !== document.body && el !== document.documentElement) {
+        const style = window.getComputedStyle(el)
+        if (/(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight + 1) {
+          return el.scrollTop <= 1
+        }
+        el = el.parentElement
+      }
+      return true
+    },
+    onPageWheel(e) {
+      if (e.ctrlKey) return
+      if (e.target && e.target.closest && e.target.closest(
+        'input, select, textarea, .el-select, .el-input, .el-popper, .asm-param-panel, .asm-filter-compact'
+      )) return
+      let dy = e.deltaY
+      if (e.deltaMode === 1) dy *= 16
+      else if (e.deltaMode === 2) dy *= COLLAPSE_RANGE
+      if (!dy) return
+      const scroller = this.resultScroller()
+      if (dy > 0) {
+        // 向下滚：先连续收起展开条件区（0→COLLAPSE_RANGE），收完后再交给结果区滚动
+        if (this.collapsePx < COLLAPSE_RANGE && (this.collapsePx > 0 || scroller)) {
+          e.preventDefault()
+          if (this.collapsePx <= 0) this.captureFullFilterHeight()
+          this.collapsePx = Math.min(COLLAPSE_RANGE, this.collapsePx + dy)
+          return
+        }
+        if (this.collapsePx >= COLLAPSE_RANGE && scroller && !scroller.contains(e.target)) {
+          e.preventDefault()
+          scroller.scrollTop += dy
+        }
+        return
+      }
+      // 向上滚：结果区回到顶部后继续上滚，连续展开条件区
+      if (this.collapsePx > 0 && this.isWheelAtTop(e)) {
+        e.preventDefault()
+        this.collapsePx = Math.max(0, this.collapsePx + dy)
       }
     },
-    openParamDialog() {
-      this.dialogChecked = [...this.checked]
-      this.paramKeyword = ''
-      this.paramDeviceUid = ''
-      this.paramDialogVisible = true
-    },
-    confirmParamDialog() {
-      this.checked = [...this.dialogChecked]
-      this.persistChecked()
-      this.paramDialogVisible = false
-      this.seriesKindMemo = {} // 列契约变更，类别记忆随勾选集重置
-      this.search()
+    // 兜底：表格内部滚动条/分图网格被拖动或键盘滚动时直接折叠到单行态
+    onBodyScrollCapture(e) {
+      const el = e.target
+      if (!el || typeof el.scrollTop !== 'number') return
+      if (el.scrollTop <= 2 || this.collapsePx >= COLLAPSE_RANGE) return
+      if (!el.classList.contains('el-scrollbar__wrap') && !el.classList.contains('asm-split-grid')) return
+      if (this.collapsePx <= 0) this.captureFullFilterHeight()
+      this.collapsePx = COLLAPSE_RANGE
     },
     // 触发框清除按钮：清空全部勾选并清结果（不发起零参数查询——那只会得到必败错误提示）；
     // 勾选集是列契约与网格行的口径来源，一并归位页码与取数态，免残留上一次查询的网格
@@ -744,6 +1091,10 @@ export default {
       this.persistChecked()
       this.rows = []
       this.gridReady = false
+      this.loadSeq += 1
+      this.invalidateFullRows()
+      this.disposeAllCharts()
+      this.chartLoading = false
       this.seriesKindMemo = {} // 勾选集清空，类别记忆一并归位
       this.filter.pageNum = 1
       this.errorMsg = ''
@@ -769,30 +1120,42 @@ export default {
       this.checked = stored.filter((k) => valid.has(k))
       if (this.checked.length !== stored.length) this.persistChecked()
     },
-    // 重置：恢复默认窗（近 1 小时）/粒度/区间/单位并清参数勾选与结果（零参数不发起查询）
+    // 重置：恢复默认窗（今天 00:00 → 次日 00:00）/粒度/区间/单位并清参数勾选与结果（零参数不发起查询）
     resetQuery() {
-      const now = new Date()
+      const today = todayRangeInputs()
       this.filter.granularity = 'HOUR'
       this.filter.mode = 'BACK'
       this.filter.unit = 'custom'
-      this.filter.start = formatLocalInputSeconds(new Date(now.getTime() - 3600 * 1000))
-      this.filter.end = formatLocalInputSeconds(now)
+      this.filter.start = today.start
+      this.filter.end = today.end
       this.filter.pageNum = 1
       this.checked = []
       this.persistChecked()
       this.rows = []
       this.gridReady = false
+      this.loadSeq += 1
+      this.invalidateFullRows()
+      this.disposeAllCharts()
+      this.chartLoading = false
       this.seriesKindMemo = {} // 重置归位默认筛选与勾选集，类别记忆一并归位
       this.errorMsg = ''
     },
+    // 按日快捷平移（保持当前窗时长；←/→）
+    shiftWindow(delta) {
+      const next = shiftRangeByDays(this.filter.start, this.filter.end, delta)
+      this.filter.start = next.start
+      this.filter.end = next.end
+      this.search()
+    },
+    jumpToToday() {
+      const r = todayRangeInputs()
+      this.filter.start = r.start
+      this.filter.end = r.end
+      this.search()
+    },
     // —— 查询 ——
     validate() {
-      if (!this.filter.start || !this.filter.end) return '请选择开始和结束时间'
-      const s = new Date(this.filter.start).getTime()
-      const e = new Date(this.filter.end).getTime()
-      if (Number.isNaN(s) || Number.isNaN(e)) return '时间格式无效'
-      if (s >= e) return '开始时间须早于结束时间'
-      return ''
+      return validateHistoryRange(this.filter.granularity, this.filter.start, this.filter.end)
     },
     queryBase() {
       return {
@@ -803,6 +1166,12 @@ export default {
         mode: this.filter.mode,
         unit: this.filter.unit,
       }
+    },
+    invalidateFullRows() {
+      this.allRows = null
+      this.allRowsSig = ''
+      this.allRowsPromise = null
+      this.allRowsPromiseSig = ''
     },
     async loadMeta() {
       this.metaLoading = true
@@ -828,40 +1197,180 @@ export default {
         this.metaLoading = false
       }
     },
+    /**
+     * 全查询窗桶行拉取（曲线/导出共用）：按网格段循环取齐整个查询窗口，
+     * 不受列表当前页/每页条数影响；结果按 querySig 缓存复用。返回 { rows, truncated }。
+     */
+    async loadAllRows() {
+      const sig = this.querySig
+      if (this.allRows && this.allRowsSig === sig) return { rows: this.allRows, truncated: false }
+      if (this.allRowsPromise && this.allRowsPromiseSig === sig) return this.allRowsPromise
+      const win = this.gridWindow
+      if (!win) return { rows: [], truncated: false }
+      const promise = this.fetchAllWindowRows(win)
+      this.allRowsPromise = promise
+      this.allRowsPromiseSig = sig
+      try {
+        const result = await promise
+        if (this.querySig === sig) {
+          this.allRows = result.rows
+          this.allRowsSig = sig
+        }
+        return result
+      } finally {
+        if (this.allRowsPromise === promise) {
+          this.allRowsPromise = null
+          this.allRowsPromiseSig = ''
+        }
+      }
+    },
+    /** 全窗分段取数：段边界=网格边界，段内 tick 数按 20000 行护栏与参数数动态收窄（长窗口不丢行）。 */
+    async fetchAllWindowRows(win) {
+      const base = this.queryBase()
+      const nParams = Math.max(1, this.submittableKeys.length)
+      const chunkTicks = Math.max(1, Math.min(EXPORT_PAGE_TICKS, Math.floor(MAX_REST_PAGE_SIZE / nParams)))
+      const guardPageSize = Math.min(MAX_REST_PAGE_SIZE, Math.max(GRID_MIN_QUERY_PAGE_SIZE, chunkTicks * nParams))
+      const all = []
+      let truncated = false
+      for (let fromIdx = 0; fromIdx < win.total; fromIdx += chunkTicks) {
+        const toIdx = Math.min(win.total - 1, fromIdx + chunkTicks - 1)
+        const loMs = win.firstMs + fromIdx * win.stepMs
+        const hiMs = win.firstMs + toIdx * win.stepMs
+        const res = await queryHistory({
+          ...base,
+          start: formatLocalInputSeconds(new Date(loMs)),
+          end: formatLocalInputSeconds(new Date(hiMs + win.stepMs)),
+          pageNum: 1,
+          pageSize: guardPageSize,
+          order: 'DESC',
+        })
+        const rows = ((res || {}).data || {}).rows || []
+        for (const r of rows) {
+          if (all.length >= EXPORT_MAX_ROWS) { truncated = true; break }
+          all.push(r)
+        }
+        if (truncated) break
+      }
+      return { rows: all, truncated }
+    },
+    /** 全窗行 → 当前页 tick 段内的桶行（曲线模式加载全窗后派生表行，切换回列表无需二次请求）。 */
+    pageRowsFromAll(all, win, pageNum) {
+      const seg = gridSegment(win, pageNum)
+      return (all || []).filter((r) => {
+        const t = new Date(r.dataTime).getTime()
+        return !Number.isNaN(t) && t >= seg.loMs && t <= seg.hiMs
+      })
+    },
     async load() {
       const err = this.validate()
       if (err) { this.errorMsg = err; return }
       if (!this.submittableKeys.length) { this.errorMsg = '请至少勾选一个当前粒度已开启统计的参数'; return }
+      this.nowMs = Date.now()
+      const sig = this.querySig
+      if (this.allRowsSig && this.allRowsSig !== sig) this.invalidateFullRows()
       const win = this.gridWindow
-      if (!win) { this.errorMsg = '时间窗内无对齐时刻（窗口不足一个粒度步长）'; return }
+      const seq = ++this.loadSeq
+      this.errorMsg = ''
+      if (!win) {
+        // 窗口内无桶（不足一步长 / HOUR 当前未结束桶被过滤）：空结果态，不发起请求
+        this.rows = []
+        this.gridReady = true
+        if (this.viewMode === 'chart') {
+          this.allRows = []
+          this.allRowsSig = sig
+          this.disposeAllCharts()
+        }
+        return
+      }
       // 窗口收窄/页大小变更后的陈旧页码先归位（pager 与请求共用同一页区间，避免两处各钳一次）
       if (this.filter.pageNum > win.pages) this.filter.pageNum = win.pages
-      this.errorMsg = ''
       this.loading = true
       this.gridReady = false
+      if (this.viewMode === 'chart') this.chartLoading = true
       try {
-        // 网格分页：pageNum 恒 1（分页由前端网格切，后端一次拉齐本页时间段）、order=DESC（DB 侧
-        // 排好最新在前）、pageSize=页 tick 数×参数数且≥2000（REST 侧 20000 护栏内）
-        const seg = gridSegment(win, this.filter.pageNum)
-        const res = await queryHistory({
-          ...this.queryBase(),
-          start: seg.start,
-          end: seg.end,
-          pageNum: 1,
-          pageSize: Math.max(GRID_MIN_QUERY_PAGE_SIZE, this.filter.pageSize * this.submittableKeys.length),
-          order: 'DESC',
-        })
-        this.rows = ((res || {}).data || {}).rows || []
-        this.gridReady = true
-        this.rememberSeriesKinds()
-        if (this.viewMode === 'chart') this.renderChart()
+        if (this.viewMode === 'chart') {
+          // 曲线模式：拉全查询窗（曲线恒按查询区间绘制，与列表分页解耦），表行由全窗行按当前页派生
+          const { rows: all, truncated } = await this.loadAllRows()
+          if (seq !== this.loadSeq) return
+          if (truncated && this.$message) this.$message.warning(`数据量超过 ${EXPORT_MAX_ROWS} 条上限，仅处理前 ${EXPORT_MAX_ROWS} 条`)
+          this.rows = this.pageRowsFromAll(all, win, this.filter.pageNum)
+          this.gridReady = true
+          this.rememberSeriesKinds()
+          await this.$nextTick()
+          if (seq === this.loadSeq) this.renderChart()
+        } else {
+          // 列表模式：仅取当前页段（pageNum 恒 1 由前端网格切分，order=DESC 最新在前）
+          const seg = gridSegment(win, this.filter.pageNum)
+          const res = await queryHistory({
+            ...this.queryBase(),
+            start: seg.start,
+            end: seg.end,
+            pageNum: 1,
+            pageSize: Math.min(MAX_REST_PAGE_SIZE,
+              Math.max(GRID_MIN_QUERY_PAGE_SIZE, this.filter.pageSize * this.submittableKeys.length)),
+            order: 'DESC',
+          })
+          if (seq !== this.loadSeq) return
+          this.rows = ((res || {}).data || {}).rows || []
+          this.gridReady = true
+          this.rememberSeriesKinds()
+        }
       } catch (e) {
+        if (seq !== this.loadSeq) return
         this.rows = []
         this.gridReady = false
         this.errorMsg = (e && e.message) || '查询失败'
-        if (this.viewMode === 'chart') this.renderChart()
+        if (this.viewMode === 'chart') this.disposeAllCharts()
       } finally {
-        this.loading = false
+        if (seq === this.loadSeq) {
+          this.loading = false
+          this.chartLoading = false
+        }
+      }
+    },
+    /**
+     * 切到曲线视图（viewMode watcher 调用）：校验 → 拉全窗数据 → 渲染曲线。
+     * 校验失败回列表并显示错误横幅，不把状态留在半截曲线页。
+     */
+    async openChart() {
+      const err = this.validate()
+      if (err) { this.errorMsg = err; this.viewMode = 'list'; return }
+      if (!this.submittableKeys.length) {
+        this.errorMsg = '请至少勾选一个当前粒度已开启统计的参数'
+        this.viewMode = 'list'
+        return
+      }
+      this.nowMs = Date.now()
+      const sig = this.querySig
+      if (this.allRowsSig && this.allRowsSig !== sig) this.invalidateFullRows()
+      const win = this.gridWindow
+      const seq = ++this.loadSeq
+      if (!win) {
+        this.errorMsg = ''
+        this.allRows = []
+        this.allRowsSig = sig
+        this.rows = []
+        this.gridReady = true
+        this.disposeAllCharts()
+        return
+      }
+      this.errorMsg = ''
+      this.chartLoading = true
+      try {
+        const { rows: all, truncated } = await this.loadAllRows()
+        if (seq !== this.loadSeq) return
+        if (truncated && this.$message) this.$message.warning(`数据量超过 ${EXPORT_MAX_ROWS} 条上限，仅处理前 ${EXPORT_MAX_ROWS} 条`)
+        this.rows = this.pageRowsFromAll(all, win, this.filter.pageNum)
+        this.gridReady = true
+        this.rememberSeriesKinds()
+        await this.$nextTick()
+        if (seq === this.loadSeq) this.renderChart()
+      } catch (e) {
+        if (seq !== this.loadSeq) return
+        this.errorMsg = (e && e.message) || '曲线加载失败'
+        this.disposeAllCharts()
+      } finally {
+        if (seq === this.loadSeq) this.chartLoading = false
       }
     },
     search() {
@@ -957,24 +1466,27 @@ export default {
     },
     renderChart() {
       if (this.viewMode !== 'chart') return
-      // 当前布局无可画 series：清场（空态提示由模板 .asm-chart-empty 承载）
-      if (!this.drawableSeries.length) { this.disposeAllCharts(); return }
-      // 分图/合并同一份页网格轴：缺数据槽位=null（ALARM 带露灰底承载「无数据≠正常」，数值折线
+      // 无桶窗口 / 当前布局无可画 series：清场（空态提示由模板 .asm-chart-empty 承载）
+      if (!this.gridWindow || !this.gridTotal || !this.drawableSeries.length) { this.disposeAllCharts(); return }
+      // 分图/合并同一份全查询窗网格轴：缺数据槽位=null（ALARM 带露灰底承载「无数据≠正常」，数值折线
       // connectNulls 跨接视觉不变）——补空语义不再分布局，统一网格天然覆盖
-      if (this.chartLayout === 'split') this.renderSplit(this.buildAxis())
-      else this.renderMerge(this.buildAxis())
+      const axis = this.buildAxis()
+      if (this.chartLayout === 'split') this.renderSplit(axis)
+      else this.renderMerge(axis)
     },
     /**
-     * 曲线时间轴=当前页网格升序（读图方向旧→新，与表格降序展示解耦；connect 联动按 category 值
-     * 对齐的硬前提=各子图同一份轴）。页边界=网格边界，原 W3「页内观测跨度补空」被统一网格取代：
-     * 轴恒为页内全部 tick、无切半段，rowByLabel 值=网格行（cells 缺键即缺桶）。
+     * 曲线时间轴=全查询窗网格升序（读图方向旧→新，与表格降序展示解耦；connect 联动按 category 值
+     * 对齐的硬前提=各子图同一份轴）。轴覆盖完整查询区间（非列表当前页）：
+     * tick 全集来自 gridWindow，值来自全窗缓存行 allRows（cells 缺键即缺桶）。
      * 'YYYY-MM-DD HH:mm' 定宽零填充，字典序即时间序。
      */
     buildAxis() {
       const times = []
       const rowByLabel = new Map()
-      for (let i = this.tableRows.length - 1; i >= 0; i--) {
-        const row = this.tableRows[i]
+      const win = this.gridWindow
+      if (!win) return { times, rowByLabel }
+      const rows = gridPivotRows(allTicksAsc(win), this.chartSourceSeries)
+      for (const row of rows) {
         const label = formatLocalDateTime(row.dataTime, true)
         times.push(label)
         rowByLabel.set(label, row)
@@ -986,7 +1498,7 @@ export default {
       return seriesKind(s) === 'ALARM'
     },
     /**
-     * 分图（ADM 形态）：v-for 容器挂载后逐参数全新实例，一次 setOption(notMerge)；
+     * 分图：v-for 容器挂载后逐参数全新实例，一次 setOption(notMerge)；
      * echarts.connect 组队提供官方跨子图联动（tooltip/axisPointer/dataZoom/图例同步）——联动按
      * category 值对齐，数值格与带格必须喂同一份补空时间轴（实测：异轴则兄弟格不同步）。
      * v-if 切换布局后容器是全新元素，实例重建天然完成旧图清理。
@@ -1070,10 +1582,10 @@ export default {
       }
     },
     /**
-     * 合并：每渲染 dispose 重建（同 ADM 用后即弃）。v-if 全新元素经 nextTick init（持久 v-show
+     * 合并：每渲染 dispose 重建（用后即弃）。v-if 全新元素经 nextTick init（持久 v-show
      * 容器在 display:none 期 init 会落 100x100 默认尺寸且无自适应）。实例 markRaw 后再入 data
      * ——经 reactive Proxy 调 setOption 正是本页 tooltip 失效的根因（bug-record-20260908-233000），
-     * markRaw 后与 ADM 同形（raw 实例上驱动），tooltip 原生正常，无需任何绕行。
+     * markRaw 后在 raw 实例上驱动，tooltip 原生正常，无需任何绕行。
      */
     renderMerge(axis) {
       this.disposeSplit()
@@ -1096,7 +1608,7 @@ export default {
     },
     // 合并：一图多 series，tooltip 逐 series 带 display_unit
     mergeChartOption(axis) {
-      // 形态对齐 ADM buildMergeOption：legend 置顶显式 data、axisPointer cross、title 显式关闭。
+      // legend 置顶显式 data、axisPointer cross、title 显式关闭。
       // series 名并入单位（legend 与默认 tooltip 渲染均带单位），不挂自定义 formatter——默认渲染
       // 已按时刻逐 series 出值，少一份函数少一分维护面。合并仅数值 series（y 轴 value 语义不被文本破坏）。
       const names = this.chartSeries.map((s) => s.name + (s.unit ? ' (' + s.unit + ')' : ''))
@@ -1123,38 +1635,22 @@ export default {
       const err = this.validate()
       if (err) { this.errorMsg = err; return }
       if (!this.submittableKeys.length) { this.errorMsg = '请至少勾选一个当前粒度已开启统计的参数'; return }
-      // 导出窗口按导出档位（EXPORT_PAGE_TICKS/段）自建：切页档位必须与窗口绑定（buildGridWindow
-      // 单一真相），不得复用浏览档窗口再按导出档切段——两套档位混用会切出越界段（start>end 请求）
-      const stepMs = GRANULARITY_STEP_MS[this.filter.granularity] || 0
-      const win = buildGridWindow(this.filter.start, this.filter.end, stepMs, EXPORT_PAGE_TICKS)
-      if (!win) { this.errorMsg = '时间窗内无对齐时刻（窗口不足一个粒度步长）'; return }
+      this.nowMs = Date.now()
+      const win = this.gridWindow
+      if (!win) { this.errorMsg = '查询区间内无可展示的数据桶'; return }
       this.exporting = true
       this.errorMsg = ''
       try {
-        const base = this.queryBase()
-        // 单段 pageSize 同浏览侧口径（段 tick 数×参数数且≥2000，REST 侧 20000 护栏内）
-        const guardPageSize = Math.max(GRID_MIN_QUERY_PAGE_SIZE, EXPORT_PAGE_TICKS * this.submittableKeys.length)
-        const all = []
-        let truncated = false
-        // 全窗网格切段（段边界=网格边界不切半）逐段拉原始桶行，收齐后统一展开网格行——与页面浏览
-        // 同一分页模型；上限按导出行（=tick 数）截断，段循环触及上限即止
-        for (let k = 1; k <= win.pages; k++) {
-          if (all.length >= EXPORT_MAX_ROWS) { truncated = true; break }
-          const seg = gridSegment(win, k)
-          const res = await queryHistory({
-            ...base, start: seg.start, end: seg.end, pageNum: 1, pageSize: guardPageSize, order: 'DESC',
-          })
-          all.push(...(((res || {}).data || {}).rows || []))
-        }
-        if (truncated && this.$message) this.$message.warning(`数据量超过 ${EXPORT_MAX_ROWS} 行上限，仅导出前 ${EXPORT_MAX_ROWS} 行`)
+        // 全查询窗桶行（与曲线共用缓存，按 20000 行护栏分段取齐）；未加载则现拉
+        const { rows: all, truncated } = await this.loadAllRows()
+        if (truncated && this.$message) this.$message.warning(`数据量超过 ${EXPORT_MAX_ROWS} 条上限，仅处理前 ${EXPORT_MAX_ROWS} 条`)
         // 列基准与表格一致=勾选集全集（不可物化/无数据列头保留、值空）；行=全窗网格降序
         //（导出/表格/页序同一「最新在前」口径）。计数列仅数值参数跟「有效/总数」（桶内非空样本数/
         // 总样本数）——非数值参数不跟（2026-09-09 拍板与表格「不显计数」同一裁决），类别判定与
         // 表格占位同源 seriesKindOf（全窗行集自判，比单页判得更准）
         const sList = buildSeries(this.checked, all, this.metaByKey)
         const numericByKey = new Map(sList.map((s) => [s.key, this.seriesKindOf(s) === 'NUMERIC']))
-        const ticks = []
-        for (let t = win.lastMs; t >= win.firstMs; t -= win.stepMs) ticks.push(t)
+        const ticks = pageTicksDesc({ ...win, pageSize: win.total, pages: 1 }, 1)
         const piv = gridPivotRows(ticks, sList)
         const header = ['时刻', ...sList.flatMap((s) => {
           const nameCol = s.name + (s.unit ? ` (${s.unit})` : '')
@@ -1250,51 +1746,411 @@ export default {
 </script>
 
 <style scoped>
-/* 整页列式布局（ruoyi 一屏范式）：搜索表单/操作行/分页固定高，结果主体 flex 占满剩余视口——
-   84px = 宿主 navbar(50) + tags-view(34)；box-sizing 含 12px 内边距，页面级不滚动、表格内部滚 */
-.asm-history { display: flex; flex-direction: column; height: calc(100vh - 84px); min-height: 480px; box-sizing: border-box; padding: 12px; }
-.asm-filter { flex-shrink: 0; }
+/* 整页列式布局：查询条件卡片/结果主体/分页固定结构，结果占满剩余视口；
+   --shell-h 由 ruoyi 外壳实测（侧栏布局顶栏悬浮时为 0），缺省 84px。 */
+.asm-history {
+  padding: 12px 16px 8px;
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--shell-h, 84px));
+  min-height: 0;
+  box-sizing: border-box;
+}
 
-/* 参数触发框：清除/下拉箭头 suffix 图标（readonly 下原生 clearable 不渲染，手工置；样式对齐 el-input__clear） */
-.asm-param-input { width: 320px; }
-.asm-param-input :deep(.el-input__inner) { cursor: pointer; }
-.asm-param-clear { color: #a8abb2; cursor: pointer; }
-.asm-param-clear:hover { color: var(--el-color-info, #606266); }
-.asm-param-arrow { color: #a8abb2; }
+/* 查询条件卡片（灰底圆角 + 分组行 + 虚线分隔） */
+.asm-filter {
+  padding: 10px 12px;
+  background: #f9fafb;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+  margin-bottom: 8px;
+  flex-shrink: 0;
+  overflow: visible;
+  position: relative;
+  z-index: 6;
+}
+.asm-filter-full { min-height: 0; }
+/* 紧凑单行摘要条（折叠态）：与展开区共用同一组筛选控件与操作按钮 */
+.asm-filter-compact { display: block; min-height: 0; position: relative; }
+.asm-compact-line { display: flex; align-items: flex-start; gap: 4px; min-height: 44px; width: 100%; min-width: 0; }
+.asm-compact-main { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; flex: 1 1 auto; min-width: 0; }
+.asm-compact-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #6b7280;
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: default;
+}
+.asm-compact-field input,
+.asm-compact-field select {
+  padding: 3px 6px;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  font-size: 12px;
+  height: 28px;
+  background: #fff;
+  color: #374151;
+  box-sizing: border-box;
+}
+.asm-compact-field select { min-width: 76px; }
+.asm-compact-field input[type="datetime-local"] { min-width: 148px; max-width: 100%; }
+.asm-compact-param { cursor: default; }
+.asm-compact-param-select { width: 200px; }
+.asm-compact-param-select :deep(.el-select__wrapper) { min-height: 28px; font-size: 12px; }
+.asm-compact-expand {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  color: #9ca3af;
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+}
+.asm-compact-expand:hover { background: #f3f4f6; color: #374151; }
+.asm-compact-expand .el-icon { transform: rotate(180deg); }
+.asm-filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 4px 0; }
+.asm-filter-row.is-expandable { cursor: pointer; position: relative; padding-right: 32px; }
+.asm-filter-row + .asm-filter-row { border-top: 1px dashed #e5e7eb; margin-top: 4px; padding-top: 8px; }
+.asm-filter-name { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; min-width: 56px; }
+.asm-filter-label { font-size: 12px; color: #6b7280; }
+.asm-filter-item { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #6b7280; }
+.asm-filter-item-inline { flex-direction: row; align-items: center; gap: 6px; }
+.asm-filter-item input,
+.asm-filter-item select {
+  padding: 4px 8px;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  font-size: 13px;
+  min-width: 168px;
+  height: 30px;
+  box-sizing: border-box;
+  background: #fff;
+  color: #374151;
+}
+.asm-filter-item input[type="datetime-local"] { min-width: 176px; }
+.asm-filter-divider { color: #d1d5db; }
+.asm-filter-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-left: auto; }
+.asm-filter-query { display: inline-flex; align-items: center; gap: 8px; margin-left: 4px; }
+.asm-filter-row :deep(.el-radio-button__inner) {
+  padding: 0 10px;
+  height: 28px;
+  line-height: 28px;
+  font-size: 12px;
+  box-sizing: border-box;
+}
+.asm-row-caret {
+  position: absolute;
+  top: 4px;
+  right: 0;
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  color: #9ca3af;
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+}
+.asm-row-caret:hover { background: #f3f4f6; color: #374151; }
+.asm-row-caret .el-icon { transition: transform 0.2s ease; }
+.asm-row-caret.open .el-icon { transform: rotate(180deg); }
 
-/* 操作行：右侧视图切换（列对齐用 flex 尾推，不依赖 span 求和） */
-.asm-result-head { flex-shrink: 0; }
-.asm-view-col { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
-.asm-chart-layout { margin-left: 0; }
-.asm-merge-hint { font-size: 12px; color: #909399; }
+/* 主/幽灵按钮 + 分段切换 */
+.asm-primary-btn {
+  height: 28px;
+  padding: 0 12px;
+  background: var(--el-color-primary, #409eff);
+  color: #fff;
+  border: 1px solid var(--el-color-primary, #409eff);
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 26px;
+}
+.asm-primary-btn:disabled { background: #a0cfff; border-color: #a0cfff; cursor: not-allowed; }
+.asm-ghost-btn {
+  height: 28px;
+  padding: 0 12px;
+  background: #fff;
+  color: #374151;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 26px;
+}
+.asm-ghost-btn:hover:not(:disabled) { background: #f3f4f6; }
+.asm-ghost-btn:disabled { color: #c0c4cc; cursor: not-allowed; }
+.asm-unit-edit-btn { height: 28px; }
+.asm-seg-group {
+  display: inline-flex;
+  align-items: stretch;
+  height: 28px;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #fff;
+}
+.asm-seg {
+  border: none;
+  background: #fff;
+  color: #374151;
+  font-size: 12px;
+  padding: 0 12px;
+  cursor: pointer;
+  line-height: 26px;
+  height: 28px;
+}
+.asm-seg + .asm-seg { border-left: 1px solid #d1d5db; }
+.asm-seg.on { background: var(--el-color-primary, #409eff); color: #fff; }
 
-/* 参数选择弹窗：搜索框 + 设备分组多列（组头中文+组级全选），分组区限高 60vh 内滚（弹窗自身不滚） */
+/* 快捷跳日 */
+.asm-day-nav { display: inline-flex; align-items: center; height: 30px; gap: 2px; }
+.asm-day-nav-arrow {
+  width: 22px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  color: #6b7280;
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+}
+.asm-day-nav-arrow:hover { background: #f3f4f6; color: #111827; }
+.asm-day-nav-mid {
+  display: flex;
+  min-width: 72px;
+  height: 28px;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #fff;
+}
+.asm-day-nav-today,
+.asm-day-nav-date,
+.asm-day-nav-back {
+  border: none;
+  background: #fff;
+  cursor: default;
+  font-size: 13px;
+  padding: 0 10px;
+  color: #374151;
+  line-height: 26px;
+}
+.asm-day-nav-today { flex: 1; font-weight: 600; }
+.asm-day-nav-mid.split .asm-day-nav-date {
+  flex: 7 1 auto;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 0 8px;
+}
+.asm-day-nav-mid.split .asm-day-nav-back {
+  flex: 3 0 auto;
+  padding: 0 8px;
+  font-size: 12px;
+  color: var(--el-color-primary, #409eff);
+  border-left: 1px dashed #e5e7eb;
+  background: #f8fafc;
+  cursor: pointer;
+}
+.asm-day-nav-back:hover { background: #eff6ff; }
+
+/* 参数行：chips 摘要 + 展开分组勾选 */
+.asm-param-row { align-items: flex-start; }
+.asm-param-groups { display: flex; flex-wrap: wrap; gap: 8px 16px; flex: 1; min-width: 0; }
+.asm-param-summary { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; flex: 1; padding: 2px 0; }
+.asm-param-chip {
+  font-size: 12px;
+  line-height: 20px;
+  padding: 0 8px;
+  border-radius: 10px;
+  background: #dbeafe;
+  color: #1f2937;
+  white-space: nowrap;
+}
+.asm-param-empty { font-size: 13px; color: #9ca3af; }
+.asm-param-clear-btn {
+  border: none;
+  background: none;
+  color: var(--el-color-primary, #409eff);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.asm-param-clear-btn:hover { text-decoration: underline; }
+.asm-param-groups .asm-row-extra { flex-basis: 100%; width: 100%; }
+.asm-param-panel { border: 1px solid #e5e7eb; border-radius: 6px; padding: 8px 10px; background: #fff; }
 .asm-param-filter-row { display: flex; gap: 8px; margin-bottom: 8px; }
-.asm-param-device { width: 260px; }
-.asm-param-search { width: 240px; }
-/* 两列 grid（行序填充）：设备组为原子项不拆分、同组设备（空调1/2 等相邻命名）落在同一行相邻格、
-   行高自动对齐无错落。multicol 与 flex-column-wrap 两案否决——受限高度下均横向溢出成 N 列 */
-.asm-param-groups { display: grid; grid-template-columns: repeat(2, minmax(240px, 1fr)); gap: 8px 28px; align-items: start; align-content: start; max-height: 60vh; overflow-y: auto; }
-.asm-param-group { min-width: 0; }
-.asm-param-head { font-weight: 600; margin-bottom: 4px; background: #f5f7fa; border-radius: 4px; padding: 4px 10px; }
-.asm-param-attrs { padding-left: 22px; }
-.asm-param-attrs { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; }
-.asm-param-attrs :deep(.el-checkbox__label) { font-size: 13px; font-weight: 400; }
+.asm-param-device { width: 240px; }
+.asm-param-search { width: 220px; }
+/* 参数分类分区 + 多列瀑布流设备块（列内竖排、块不拆列、紧凑胶囊） */
+.asm-param-cats { max-height: 45vh; overflow-y: auto; }
+.asm-param-cat { margin-bottom: 10px; }
+.asm-param-cat:last-child { margin-bottom: 0; }
+.asm-cat-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  margin-bottom: 6px;
+  background: #f5f7fa;
+  border-radius: 4px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.asm-cat-head :deep(.el-checkbox) { height: 22px; margin-right: 0; }
+.asm-cat-head :deep(.el-checkbox__label) { font-weight: 600; font-size: 12px; color: #374151; }
+.asm-cat-count { font-size: 11px; color: #9ca3af; }
+.asm-cat-all {
+  margin-left: auto;
+  border: none;
+  background: none;
+  color: var(--el-color-primary, #409eff);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.asm-cat-all:hover { text-decoration: underline; }
+.asm-param-waterfall { columns: 230px; column-gap: 10px; }
+.asm-param-group {
+  break-inside: avoid;
+  display: block;
+  width: 100%;
+  margin: 0 0 6px;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: #fff;
+  box-sizing: border-box;
+}
+.asm-param-group.is-all { border-color: #93c5fd; }
+.asm-param-group.is-partial { border-color: #fde68a; }
+.asm-param-head { font-weight: 600; margin-bottom: 4px; border-radius: 4px; cursor: pointer; }
+.asm-param-head :deep(.el-checkbox) { height: 22px; margin-right: 0; }
+.asm-param-head :deep(.el-checkbox__label) { font-weight: 600; font-size: 12px; color: #374151; }
+.asm-param-attrs { display: flex; flex-wrap: wrap; gap: 4px; align-items: flex-start; }
+.asm-param-attrs :deep(.el-checkbox) {
+  height: 24px;
+  margin-right: 0;
+  padding: 0 7px 0 3px;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  background: #fff;
+  box-sizing: border-box;
+}
+.asm-param-attrs :deep(.el-checkbox.is-checked) { background: #eff6ff; border-color: #93c5fd; }
+.asm-param-attrs :deep(.el-checkbox.is-disabled) { opacity: 0.45; }
+.asm-param-attrs :deep(.el-checkbox__label) { font-size: 12px; font-weight: 400; padding-left: 4px; }
+.asm-param-attrs :deep(.el-checkbox__inner) { width: 12px; height: 12px; }
+.asm-param-attrs :deep(.el-checkbox__inner::after) { height: 6px; left: 3px; top: 0; }
 .asm-empty-inline { color: #909399; padding: 8px; width: 100%; }
+
+/* 错误横幅：红字（点击收起） */
+.asm-err { color: #dc2626; font-size: 13px; margin: 0 0 8px; cursor: pointer; flex-shrink: 0; }
+.asm-merge-hint { font-size: 12px; color: #9ca3af; }
 
 /* 结果区 */
 .asm-result-body { flex: 1; min-height: 0; display: flex; }
-.asm-table-wrap { flex: 1; min-width: 0; position: relative; }
-.asm-chart-wrap { flex: 1; min-width: 0; position: relative; }
-.asm-chart { width: 100%; height: 100%; }
-/* 分图排列：CSS grid 两列（奇数个末格跨整行，不留右半空白）——布局交给 CSS，删手工百分比数学 */
-.asm-split-grid { display: grid; grid-template-columns: repeat(2, minmax(240px, 1fr)); gap: 6px 18px; align-content: start; height: 100%; overflow-y: auto; padding: 2px; }
-.asm-split-cell { height: 158px; min-width: 0; }
-.asm-split-cell:last-child:nth-child(odd) { grid-column: 1 / -1; }
-/* ALARM 三色带格：矮于数值格（带是状态注记非主曲线）；align-self 免被同排数值格的行轨拉伸回 158px */
-.asm-split-cell--band { height: 122px; align-self: start; }
-.asm-chart-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #fff; }
-.asm-pager { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 8px; flex-shrink: 0; }
+.asm-table-wrap {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  background: #fff;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.asm-table-wrap :deep(.el-table th.el-table__cell) { background: #f9fafb; color: #6b7280; font-weight: 600; font-size: 12px; }
+.asm-table-wrap :deep(.el-table .el-table__cell) { padding: 4px 0; }
+.asm-chart-wrap { flex: 1; min-width: 0; position: relative; display: flex; flex-direction: column; }
+.asm-chart-hints { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 0 2px 6px; flex-shrink: 0; }
+.asm-chart {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 280px;
+  background: #fff;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+  box-sizing: border-box;
+}
+/* 分图排列：白底圆角卡片网格（auto-fit 280px，宽屏自动多列） */
+.asm-split-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 10px 12px;
+  align-content: start;
+  overflow-y: auto;
+  padding: 2px;
+}
+.asm-split-cell {
+  height: 190px;
+  min-width: 0;
+  background: #fff;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+  overflow: hidden;
+}
+/* ALARM 三色带格：矮于数值格（带是状态注记非主曲线）；align-self 免被同排数值格的行轨拉伸回 190px */
+.asm-split-cell--band { height: 140px; align-self: start; }
+.asm-chart-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #fff; border-radius: 8px; }
+
+/* 底部自定义分页 */
+.asm-pager {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #6b7280;
+  flex-shrink: 0;
+  min-height: 24px;
+}
+.asm-pager-info { margin-left: auto; line-height: 24px; }
+.asm-pager-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 22px;
+  background: #fff;
+  color: #374151;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.asm-pager-btn:hover:not(:disabled) { background: #f3f4f6; }
+.asm-pager-btn:disabled { color: #c0c4cc; cursor: not-allowed; }
+.asm-pager-size { display: flex; align-items: center; gap: 4px; margin-left: 8px; }
+.asm-pager-size select {
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 22px;
+  background: #fff;
+}
 
 /* 表列头两行：参数中文 + (display_unit) */
 .asm-col-head { cursor: default; }
